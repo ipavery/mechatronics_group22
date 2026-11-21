@@ -2,6 +2,7 @@
 
 #pragma config FNOSC = LPFRC
 #pragma config OSCIOFNC = OFF
+#pragma config ICS = PGx3
 
 // pwm periods 
 #define SPEED_MED 1500
@@ -52,6 +53,7 @@ void wait(int ms) {
     IPC0bits.T1IP = 0x01; //Setup Timer1 interrupt for desired priority level
     // (This example assigns level 1 priority)
     
+    timer1_flag = 0;
     T1CONbits.TON = 1; //Start Timer1 with prescaler settings at 1:1 and
     //clock source set to the internal instruction cycle
     while(!timer1_flag);
@@ -265,22 +267,30 @@ int main(void) {
     if (WR >= THRESHOLD && WL >= THRESHOLD){
         if (BLACK_BALL_SENSING_PIN){
             turn_off_motors();
-            wait(10000);
-            drive_backwards(300);
+            wait(1000);
+            drive_backwards(250);
             turn_right_90deg();
             drive_fwd(100);
             
             // release ball
             OC1R = RELEASE_BALL;
-            wait(10000);
-            //wait(10000);
-//            drive_backwards(300);
-//            turn_left_90deg();
-            drive_fwd(500);
+            wait(2000);
+            drive_backwards(280);
+            turn_left_90deg();
+            drive_fwd(1000);
       } else if (!BLACK_BALL_SENSING_PIN){
-        turn_left_90deg();
-        // release ball
-        OC1R = RELEASE_BALL;
+            turn_off_motors();
+            wait(1000);
+            drive_backwards(250);
+            turn_left_90deg();
+            drive_fwd(100);
+            
+            // release ball
+            OC1R = RELEASE_BALL;
+            wait(2000);
+            drive_backwards(280);
+            turn_right_90deg();
+            drive_fwd(1000);
       }
     } else {
       OC2RS = SPEED_HIGH;
