@@ -11,32 +11,51 @@
 #define WL ADC1BUF10 //wall left
 #define WR ADC1BUF11 //wall right
 
-#define STEPS_90DEG 510 // number of steps to turn 90 deg 
-#define THRESHOLD 525
+#define STEPS_90DEG 460 // number of steps to turn 90 deg 
+#define THRESHOLD 600
 #define FRONT_THRESHOLD 500
 
-#define BLACK _RB9 //qrd for ball
-#define HOLDING 100 // for servo angle to hold ball
-#define RELEASE 200 // for servo to release ball
+#define BLACK_BALL_SENSING_PIN _RB9 //qrd for ball. This pin outputs a 1 when a black ball (or no ball) is sensed and a 0 when a white ball is sensed
+#define SERVO_PERIOD 4999 // OC1RS for servo - always stays at this value. change duty cycle to change angle
+#define HOLDING_BALL 450 // duty cycle for servo angle to hold ball
+#define RELEASE_BALL 700 // duty cycle for servo to release ball
 
 int OC3_steps = 0;
 int OC2_steps = 0;
-int OC1_steps = 0;
 
-void __attribute__((interrupt, no_auto_psv)) _OC1Interrupt(void){
-  _OC1IF = 0;
-  OC1_steps++;
-}
+enum {FWD, DROP_RIGHT, DROP_LEFT} state;
 
 void __attribute__((interrupt, no_auto_psv)) _OC2Interrupt(void){
   _OC2IF = 0;
   OC2_steps++;
 }
 
-
 void __attribute__((interrupt, no_auto_psv)) _OC3Interrupt(void){
   _OC3IF = 0;
   OC3_steps++;
+}
+
+int timer1_flag = 0;
+
+void __attribute__((__interrupt__, __shadow__)) _T1Interrupt(void)
+{
+    /* Interrupt Service Routine code goes here */
+    timer1_flag = 1;
+    IFS0bits.T1IF = 0; //Reset Timer1 interrupt flag and Return from ISR
+}
+
+void wait(int ms) {
+    T1CON = 0x00; //Stops the Timer1 and reset control reg.
+    TMR1 = 0x00; //Clear contents of the timer register
+    T1CONbits.TCKPS = 0b10; //set prescaler
+    PR1 = ms; //Load the Period register with the value 0xFFFF
+    IPC0bits.T1IP = 0x01; //Setup Timer1 interrupt for desired priority level
+    // (This example assigns level 1 priority)
+    
+    T1CONbits.TON = 1; //Start Timer1 with prescaler settings at 1:1 and
+    //clock source set to the internal instruction cycle
+    while(!timer1_flag);
+    timer1_flag = 0;
 }
 
 void config_ad(void)
@@ -89,14 +108,77 @@ void config_ad(void)
     _ADON = 1;    // AD1CON1<15> -- Turn on A/D
 }
 
+void turn_off_motors() {
+    OC2CON1bits.OCM = 0b000;
+    OC3CON1bits.OCM = 0b000;
+}
+
+void turn_right_90deg() {
+    // turn right
+    OC2_steps = 0;
+    _LATA0 = 1;
+    _LATA1 = 0;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b000;
+    while (OC2_steps < STEPS_90DEG);
+    turn_off_motors();
+}
+
+void turn_left_90deg() {
+    // turn left
+    OC3_steps = 0;
+    _LATA0 = 0;
+    _LATA1 = 1;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;          
+    OC2CON1bits.OCM = 0b000;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < STEPS_90DEG);
+    turn_off_motors();
+}
+
+void drive_fwd(int steps) {
+    // straight
+    OC3_steps = 0;
+    _LATA0 = 0;
+    _LATA1 = 0;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;          
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < steps);
+    turn_off_motors();
+}
+
+void drive_backwards(int steps) {
+    // backwards
+    OC3_steps = 0;
+    _LATA0 = 1;
+    _LATA1 = 1;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;          
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < steps);
+    turn_off_motors();
+}
 
 int main(void) {
-
   _RCDIV = 0;
 
   OC1CON2bits.SYNCSEL = 0x1F;
   OC1CON1bits.OCTSEL = 0b111;
-  OC1CON1bits.OCM = 0b110;
+  OC1CON1bits.OCM = 0b110; //start with servo pwm turned on
   OC1CON2bits.OCTRIG = 0;
 
   OC2CON2bits.SYNCSEL = 0x1F;
@@ -109,10 +191,6 @@ int main(void) {
   OC3CON1bits.OCM = 0b110;
   OC3CON2bits.OCTRIG = 0;
 
-  _OC1IF = 0;
-  _OC1IP = 6;
-  _OC1IE = 1;
-
   _OC2IF = 0;
   _OC2IP = 4;
   _OC2IE = 1;
@@ -120,13 +198,16 @@ int main(void) {
   _OC3IF = 0;
   _OC3IP = 5;
   _OC3IE = 1;
+  
+  IFS0bits.T1IF = 0; //Clear the Timer1 interrupt status flag
+  IEC0bits.T1IE = 1; //Enable Timer1 interrupts
 
   ANSA = 0;
   ANSB = 0;
   TRISA = 0;
   TRISB = 0;
-  
   LATA = 0;
+  LATB = 0;
 
   // set pin 2, 3 as the direction pins
   _ANSA0 = 0;
@@ -142,14 +223,12 @@ int main(void) {
 
   // set pin 13 as digital input
   _TRISB9 = 1;
-  _ANSB9 = 0;
- 
   
   // calls a2d function
   config_ad();
 
-  OC1RS = HOLDING;
-  OC1R = OC1RS/2;
+  OC1RS = SERVO_PERIOD;
+  OC1R = HOLDING_BALL;
   OC2RS = SPEED_HIGH; //OC2: left motor
   OC2R = OC2RS / 2;
   OC3RS = SPEED_HIGH; //OC3: right motor
@@ -166,6 +245,11 @@ int main(void) {
   _TRISA3 = 0;
   _LATA3 = 0;
   
+  //go forward a little before while loop and before sensing
+    OC2_steps = 0;
+    while(OC2_steps < 100);
+    OC2_steps = 0;
+  
   while(1){
       // the following nine lines of code light the leds based on the sharp sensor states. 
     if(WF >= FRONT_THRESHOLD){
@@ -179,69 +263,24 @@ int main(void) {
     else{_LATA3 = 0;}
     
     if (WR >= THRESHOLD && WL >= THRESHOLD){
-      if (BLACK){
-        OC2_steps = 0;
-        // turn right
-        _LATA0 = 1;
-        _LATA1 = 0;
-        OC2RS = SPEED_HIGH;
-        OC3RS = SPEED_HIGH;
-        OC2R = OC2RS / 2;
-        OC3R = OC3RS / 2;
-        OC3CON1bits.OCM = 0b000;
-        while (OC2_steps < STEPS_90DEG) {
-        }
+        if (BLACK_BALL_SENSING_PIN){
+            turn_off_motors();
+            wait(10000);
+            drive_backwards(300);
+            turn_right_90deg();
+            drive_fwd(100);
+            
+            // release ball
+            OC1R = RELEASE_BALL;
+            wait(10000);
+            //wait(10000);
+//            drive_backwards(300);
+//            turn_left_90deg();
+            drive_fwd(500);
+      } else if (!BLACK_BALL_SENSING_PIN){
+        turn_left_90deg();
         // release ball
-        OC1_steps = 0;
-        OC1RS = RELEASE;
-        OC1R = OC1RS/2;
-        OC2CON1bits.OCM = 0b000;
-        while (OC1_steps < STEPS_90DEG) {
-        }
-        // turn back 
-        OC2_steps = 0;
-        _LATA0 = 0;
-        _LATA1 = 1;
-        OC2RS = SPEED_HIGH;
-        OC3RS = SPEED_HIGH;
-        OC2R = OC2RS / 2;
-        OC3R = OC3RS / 2;
-        while (OC2_steps < STEPS_90DEG) {
-        }
-        OC2CON1bits.OCM = 0b110;
-        OC3CON1bits.OCM = 0b110;
-
-      } else if (!BLACK){
-        OC3_steps = 0;
-        // turn left
-        _LATA0 = 0;
-        _LATA1 = 1;
-        OC2RS = SPEED_HIGH;
-        OC3RS = SPEED_HIGH;
-        OC2R = OC2RS / 2;
-        OC3R = OC3RS / 2;          
-        OC2CON1bits.OCM = 0b000;
-        while (OC3_steps < STEPS_90DEG) {
-        }
-        // release ball
-        OC1_steps = 0;
-        OC1RS = RELEASE;
-        OC1R = OC1RS/2;
-        OC3CON1bits.OCM = 0b000;
-        while (OC1_steps < STEPS_90DEG) {
-        }
-        // turn back
-        OC3_steps = 0;
-        _LATA0 = 1;
-        _LATA1 = 0;
-        OC2RS = SPEED_HIGH;
-        OC3RS = SPEED_HIGH;
-        OC2R = OC2RS / 2;
-        OC3R = OC3RS / 2;          
-        while (OC3_steps < STEPS_90DEG) {
-        }
-        OC2CON1bits.OCM = 0b110;
-        OC3CON1bits.OCM = 0b110;
+        OC1R = RELEASE_BALL;
       }
     } else {
       OC2RS = SPEED_HIGH;
@@ -252,8 +291,6 @@ int main(void) {
       _LATA1 = 0;
     }
     
-  } // end while loop
+    }// end while loop
   return 0;
 } // end main loop
-
-
