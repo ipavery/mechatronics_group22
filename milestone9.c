@@ -12,7 +12,7 @@
 #define WL ADC1BUF10 //wall left
 #define WR ADC1BUF11 //wall right
 
-#define STEPS_90DEG 460 // number of steps to turn 90 deg 
+#define STEPS_90DEG 470 // number of steps to turn 90 deg 
 #define THRESHOLD 600
 #define FRONT_THRESHOLD 500
 
