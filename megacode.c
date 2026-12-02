@@ -62,6 +62,9 @@ void config_pins(void){
     _ANSA2 = 0;
     _TRISA3 = 1;
     _ANSA3 = 0;
+    // sets pin 10 as digital input 
+    _TRISA4 = 1;
+    _ANSA4 = 0;
     // set pin 13 as digital input
     _TRISB9 = 1;
     // set pins 16,17,18 as analog inputs
@@ -104,9 +107,11 @@ void define(void){
   #define CL _RB2 // center line qrd
   #define LL _RA2 // left line qrd 
   #define RL _RA3 // right line qrd
+  #define FL _RA4 // far line qrd
   #define WF ADC1BUF9 // wall front
   #define WL ADC1BUF10 // wall left
   #define WR ADC1BUF11 // wall right
+  #define BALL_COLLECTION _RB12 // ir sensor for ball collection
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
 
   // line following - milestone 7
@@ -146,12 +151,64 @@ void __attribute__((__interrupt__, __shadow__)) _T1Interrupt(void){
 }
 
 // states
-enum {LINE, CANYON, COLLECTION, DROPOFF} task;
+enum {LINE, CANYON, COLLECTION, DROPOFF, LASER} task;
 enum {FWD, L, R, HL, HR} line;
 
 void check_all_states() {
-  // add code
+  if (CL && LL && RL && WR >= THRESHOLD && WL >= THRESHOLD){
+    task = CANYON;
+  } else if (BALL_COLLECTION){
+    task = COLLECTION;
+  } else if (!CL && WR >= THRESHOLD && WL >= THRESHOLD){
+    task = DROPOFF;
+  } else if (!CL && !FL){
+    task = LASER;
+  } 
 }
+
+void canyon(){
+  if (WF >= FRONT_THRESHOLD && WL >= THRESHOLD){
+      OC2_steps = 0;
+      // turn right
+      _LATA0 = 1;
+        _LATA1 = 0;
+        OC2RS = SPEED_HIGH;
+        OC3RS = SPEED_HIGH;
+        OC2R = OC2RS / 2;
+        OC3R = OC3RS / 2;
+        OC3CON1bits.OCM = 0b000;
+      while (OC2_steps < STEPS_90DEG) {
+      }
+        OC2CON1bits.OCM = 0b110;
+        OC3CON1bits.OCM = 0b110;
+    } 
+    if (WF >= FRONT_THRESHOLD && WR >= THRESHOLD){
+      OC3_steps = 0;
+      // turn left
+       _LATA0 = 0;
+        _LATA1 = 1;
+        OC2RS = SPEED_HIGH;
+        OC3RS = SPEED_HIGH;
+        OC2R = OC2RS / 2;
+        OC3R = OC3RS / 2;
+        OC2CON1bits.OCM = 0b000;
+      while (OC3_steps < STEPS_90DEG) {
+      }
+        OC2CON1bits.OCM = 0b110;
+        OC3CON1bits.OCM = 0b110;
+    }
+    if (WF >= FRONT_THRESHOLD && WL <= THRESHOLD && WR <= THRESHOLD) {
+        OC2CON1bits.OCM = 0b000;
+        OC3CON1bits.OCM = 0b000;
+    } else {
+      OC2RS = SPEED_HIGH;
+      OC3RS = SPEED_HIGH;
+      OC2R = OC2RS / 2;
+      OC3R = OC3RS / 2;
+      _LATA0 = 0;
+      _LATA1 = 0;
+    }
+} // code from canyon milestone
 
 // functions from ball drop off milestone
 void turn_off_motors() {
@@ -238,14 +295,37 @@ int main(void) {
 
   OC1RS = SERVO_PERIOD;
   OC1R = HOLDING_BALL;
-  
-  // leave lander  and get on track
-  // line following
-  // canyon navigation - turn back to track
-  // ball collection
-  // ball drop off
-  // get back to lander
-  // laser stuff
+  // set oc2 and oc3
 
+  // get out of lander / get on line
+
+  while (1){
+    task = LINE;
+    switch (task){
+      case LINE:
+        // line following
+        check_all_states();
+      case CANYON;
+        canyon();
+        if (!CL && WR >= THRESHOLD){
+          turn_left_90deg
+          task = LINE;
+        } else if (!CL && WL >= THRESHOLD){
+          turn_right_90deg
+          task = LINE;
+        }
+      case COLLECTION:
+        //  collection
+        task = LINE;
+      case DROPOFF:
+        // drop off
+        task = LINE;
+      case LASER;
+        // get back in lander
+        // laser
+        break;
+    }
+
+  } // end while loop
 } // end main 
-
+  
