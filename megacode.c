@@ -2,6 +2,11 @@
 
 #pragma config FNOSC = LPFRC
 #pragma config OSCIOFNC = OFF
+#pragma config SOSCSRC = DIG
+
+int OC3_steps = 0;
+int OC2_steps = 0;
+int timer1_flag = 0;
 
 // configure everything
 void config_ad(void){
@@ -64,9 +69,17 @@ void config_pins(void){
     _ANSA3 = 0;
     // sets pin 10 as digital input 
     _TRISA4 = 1;
-    _ANSA4 = 0;
+    // pin 11 as analog input
+    _TRISB7 = 1; 
+    _ANSB7 = 1; 
+    // pin 12 as digital output
+    _TRISB8 = 0;
+    _ANSB8 = 0;
     // set pin 13 as digital input
     _TRISB9 = 1;
+    // pin 15 as analog input
+    _TRISB12 = 1; 
+    _ANSB12 = 1; 
     // set pins 16,17,18 as analog inputs
     _TRISB13 = 1; 
     _ANSB13 = 1;  
@@ -111,8 +124,10 @@ void define(void){
   #define WF ADC1BUF9 // wall front
   #define WL ADC1BUF10 // wall left
   #define WR ADC1BUF11 // wall right
-  #define BALL_COLLECTION _RB12 // ir sensor for ball collection
+  #define BALL_COLLECTION ADC1BUF12 // ir sensor for ball collection
+  #define LASER_SENSOR ADC1BUF7 // ir sensor for laser milestone
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
+  #define LASER _RB8
 
   // line following - milestone 7
   #define CONSTANT 1000
@@ -124,17 +139,14 @@ void define(void){
   #define SPEED_HIGH 1000
   #define STEPS_90DEG 510 // number of steps to turn 90 deg // might be 470 (different milestone) 
 
-  #define THRESHOLD 600
-  #define FRONT_THRESHOLD 600
+  #define THRESHOLD 600 // wall
+  #define FRONT_THRESHOLD 600 // front wall
+  #define IR_THRESHOLD 500
 
   #define SERVO_PERIOD 4999 // OC1RS for servo - always stays at this value. change duty cycle to change angle
   #define HOLDING_BALL 450 // duty cycle for servo angle to hold ball
   #define RELEASE_BALL 700 // duty cycle for servo to release ball
-
-  int OC3_steps = 0;
-  int OC2_steps = 0;
-
-  int timer1_flag = 0;
+  #define INITIAL 500 // initial angle for laser
 }
 void __attribute__((interrupt, no_auto_psv)) _OC2Interrupt(void){
   _OC2IF = 0;
@@ -157,7 +169,7 @@ enum {FWD, L, R, HL, HR} line;
 void check_all_states() {
   if (CL && LL && RL && WR >= THRESHOLD && WL >= THRESHOLD){
     task = CANYON;
-  } else if (BALL_COLLECTION){
+  } else if (BALL_COLLECTION >= IR_THRESHOLD){
     task = COLLECTION;
   } else if (!CL && WR >= THRESHOLD && WL >= THRESHOLD){
     task = DROPOFF;
@@ -286,6 +298,55 @@ void drive_backwards(int steps) {
     turn_off_motors();
 }
 
+void exit_lander(){
+  while (FL){
+    _LATA0 = 0;
+    _LATA1 = 0;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;          
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+  }
+  turn_left_90deg();
+}
+
+void dropoff (){
+  if (BLACK_BALL){
+    turn_off_motors();
+    wait(1000);
+    drive_backwards(250);
+    turn_right_90deg();
+    drive_fwd(100);
+    // release ball
+    OC1R = RELEASE_BALL;
+    wait(2000);
+    drive_backwards(280);
+    turn_left_90deg();
+    drive_fwd(1000);
+  } else if (!BLACK_BALL){
+    turn_off_motors();
+    wait(1000);
+    drive_backwards(250);
+    turn_left_90deg();
+    drive_fwd(100);
+    // release ball
+    OC1R = RELEASE_BALL;
+    wait(2000);
+    drive_backwards(280);
+    turn_right_90deg();
+    drive_fwd(1000);
+  }
+}
+void laser(){
+  OC1R = INITIAL;
+  while (LASER_SENSOR <= IR_THRESHOLD){
+    OC1R++
+  }
+  _LATB8 = 1;
+}
+
 int main(void) {
   _RCDIV = 0;
   config_oc_timer();
@@ -295,36 +356,54 @@ int main(void) {
 
   OC1RS = SERVO_PERIOD;
   OC1R = HOLDING_BALL;
-  // set oc2 and oc3
+  OC2RS = SPEED_HIGH;
+  OC3RS = SPEED_HIGH;
+  OC2R = OC2RS / 2;
+  OC3R = OC3RS / 2;          
+  OC2CON1bits.OCM = 0b110;
+  OC3CON1bits.OCM = 0b110;
 
-  // get out of lander / get on line
+  exit_lander();
 
   while (1){
-    task = LINE;
-    switch (task){
-      case LINE:
-        // line following
-        check_all_states();
-      case CANYON;
-        canyon();
-        if (!CL && WR >= THRESHOLD){
-          turn_left_90deg
-          task = LINE;
-        } else if (!CL && WL >= THRESHOLD){
-          turn_right_90deg
-          task = LINE;
-        }
-      case COLLECTION:
-        //  collection
-        task = LINE;
-      case DROPOFF:
-        // drop off
-        task = LINE;
-      case LASER;
-        // get back in lander
-        // laser
-        break;
-    }
+      task = LINE;
+      switch (task){
+          case LINE:
+              // line following
+              check_all_states();
+              break;
+          case CANYON:
+              canyon();
+              if (!CL && WR >= THRESHOLD){
+                turn_left_90deg();
+                task = LINE;
+              } else if (!CL && WL >= THRESHOLD){
+                turn_right_90deg();
+                task = LINE;
+              }
+              break;
+          case COLLECTION:
+              //  collection
+              task = LINE;
+              break;
+          case DROPOFF:
+              dropoff();
+              task = LINE;
+              break;
+          case LASER:
+              turn_left_90deg();
+              while (WF>=THRESHOLD){
+                OC2RS = SPEED_HIGH;
+                OC3RS = SPEED_HIGH;
+                OC2R = OC2RS / 2;
+                OC3R = OC3RS / 2;          
+                OC2CON1bits.OCM = 0b110;
+                OC3CON1bits.OCM = 0b110;
+              }
+              turn_off_motors();
+              laser();
+              break;
+      }
 
   } // end while loop
 } // end main 
