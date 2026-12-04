@@ -71,10 +71,10 @@ void config_pins(void){
     _TRISA4 = 1;
     // pin 11 as analog input
     _TRISB7 = 1; 
-    _ANSB7 = 1; 
+    //_ANSB7 = 1; 
     // pin 12 as digital output
     _TRISB8 = 0;
-    _ANSB8 = 0;
+    //_ANSB8 = 0;
     // set pin 13 as digital input
     _TRISB9 = 1;
     // pin 15 as analog input
@@ -127,7 +127,7 @@ void define(void){
   #define BALL_COLLECTION ADC1BUF12 // ir sensor for ball collection
   #define LASER_SENSOR ADC1BUF7 // ir sensor for laser milestone
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
-  #define LASER _RB8
+  #define LASER_PIN _RB8
 
   // line following - milestone 7
   #define CONSTANT 1000
@@ -339,10 +339,10 @@ void dropoff (){
     drive_fwd(1000);
   }
 }
-void laser(){
+void lazer(){
   OC1R = INITIAL;
   while (LASER_SENSOR <= IR_THRESHOLD){
-    OC1R++
+    OC1R++;
   }
   _LATB8 = 1;
 }
@@ -401,7 +401,7 @@ int main(void) {
                 OC3CON1bits.OCM = 0b110;
               }
               turn_off_motors();
-              laser();
+              lazer();
               break;
       }
 
