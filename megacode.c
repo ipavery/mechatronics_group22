@@ -407,18 +407,21 @@ void laser_task(){
   _LATB8 = 1;
 }
 
-int maxValue(int myArray[], size_t size) {
-    /* enforce the contract */
-    assert(myArray && size);
-    size_t i;
-    int maxValue = myArray[0];
+// Function to find maximum element
+int findMaxIndex(int arr[], int array_size){
+    
+    int max = arr[0];
+    int maxIndex = 0;
 
-    for (i = 1; i < size; ++i) {
-        if ( myArray[i] > maxValue ) {
-            maxValue = myArray[i];
+    // Compare array elements
+    for (int i = 1; i < array_size; i++){
+        if (arr[i] > max) {
+            max = arr[i];
+            maxIndex = n;
         }
     }
-    return maxValue;
+
+    return maxIndex;
 }
 
 void laser_task_array(){
@@ -427,12 +430,12 @@ void laser_task_array(){
     int ir_measurements[num_angles_to_test]; //array to store measurements
     
     OC1R = INITIAL_LASER_SERVO_ANGLE;
-    for (i = 0; i < num_angles_to_test; i++) {
+    for (int i = 0; i < num_angles_to_test; i++) {
         OC1R++;
         ir_measurements[i] = LASER_SENSOR;
         wait(10);
     }
-    OC1R = maxValue(ir_measurements, num_angles_to_test)
+    OC1R = findMaxIndex(ir_measurements, num_angles_to_test) + INITIAL_LASER_SERVO_ANGLE; // find the index in the array with maximum brightness and move the servo to it
     wait(500);
     _LATB8 = 1;
 }
