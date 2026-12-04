@@ -477,7 +477,7 @@ int main(void) {
               drive_fwd(500);
               turn_until_line(0);
               while (WF>=THRESHOLD){
-                  //LINE code not made yet
+                  //LINE code not made yet. we want it to line follow into the lander so it is as straight as possible.
               }
               turn_off_motors();
               laser_task();
