@@ -73,7 +73,7 @@ void config_pins(void){
     _TRISA4 = 0;
     
     _TRISB4 = 1; // pin 9 is analog input for laser photodiode
-    _ANB4 = 1; // enable analog input on pin 9
+    _ANSB4 = 1; // enable analog input on pin 9
     
     // pin 11 as analog input (this is set as laser photodiode input. pin 11 doesn't actually have analog input, problem?)
     // if ball collection photodiode can use digital input, we can switch laser photodiode to pin 15 because pin 15 has analog
