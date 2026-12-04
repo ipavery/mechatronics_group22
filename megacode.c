@@ -124,7 +124,7 @@ void define(void){
   #define WF ADC1BUF9 // wall front
   #define WL ADC1BUF10 // wall left
   #define WR ADC1BUF11 // wall right
-  #define BALL_COLLECTION ADC1BUF12 // ir sensor for ball collection
+  #define BALL_COLLECTION_PHOTODIODE ADC1BUF12 // ir sensor for ball collection
   #define LASER_SENSOR ADC1BUF7 // ir sensor for laser milestone
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
   #define LASER_PIN _RB8
@@ -169,7 +169,7 @@ enum {FWD, L, R, HL, HR} line;
 void check_all_states() {
   if (CL && LL && RL && WR >= THRESHOLD && WL >= THRESHOLD){
     task = CANYON;
-  } else if (BALL_COLLECTION >= IR_THRESHOLD){
+  } else if (BALL_COLLECTION_PHOTODIODE >= IR_THRESHOLD){
     task = COLLECTION;
   } else if (!CL && WR >= THRESHOLD && WL >= THRESHOLD){
     task = DROPOFF;
@@ -259,7 +259,7 @@ void wait(int ms) {
     T1CON = 0x00; //Stops the Timer1 and reset control reg.
     TMR1 = 0x00; //Clear contents of the timer register
     T1CONbits.TCKPS = 0b10; //set prescaler
-    PR1 = ms; //Load the Period register with the value 0xFFFF
+    PR1 = (ms/1000)*250000/64; //Load the Period register with the value 0xFFFF
     IPC0bits.T1IP = 0x01; //Setup Timer1 interrupt for desired priority level
     // (This example assigns level 1 priority)
     
@@ -315,31 +315,31 @@ void exit_lander(){
 void dropoff (){
   if (BLACK_BALL){
     turn_off_motors();
-    wait(1000);
+    wait(500);
     drive_backwards(250);
     turn_right_90deg();
     drive_fwd(100);
     // release ball
     OC1R = RELEASE_BALL;
-    wait(2000);
+    wait(1000);
     drive_backwards(280);
     turn_left_90deg();
     drive_fwd(1000);
   } else if (!BLACK_BALL){
     turn_off_motors();
-    wait(1000);
+    wait(500);
     drive_backwards(250);
     turn_left_90deg();
     drive_fwd(100);
     // release ball
     OC1R = RELEASE_BALL;
-    wait(2000);
+    wait(1000);
     drive_backwards(280);
     turn_right_90deg();
     drive_fwd(1000);
   }
 }
-void lazer(){
+void laser_task(){
   OC1R = INITIAL;
   while (LASER_SENSOR <= IR_THRESHOLD){
     OC1R++;
@@ -370,6 +370,8 @@ int main(void) {
       switch (task){
           case LINE:
               // line following
+              
+              
               check_all_states();
               break;
           case CANYON:
@@ -383,8 +385,23 @@ int main(void) {
               }
               break;
           case COLLECTION:
-              //  collection
-              task = LINE;
+              // triggered from check_all_states in LINE state
+              turn_off_motors();
+              turn_right_90deg();
+              drive_fwd(1000);
+              wait(2000);
+              
+              //set motor directions to backwards and turn on pwm
+              _LATA0 = 1;
+              _LATA1 = 1;
+              OC2CON1bits.OCM = 0b110;
+              OC3CON1bits.OCM = 0b110;
+              
+              while (!CL) {}
+              
+              turn_left_90deg();
+              
+              task = LINE; // after collection is complete, transition to line following again
               break;
           case DROPOFF:
               dropoff();
@@ -401,7 +418,7 @@ int main(void) {
                 OC3CON1bits.OCM = 0b110;
               }
               turn_off_motors();
-              lazer();
+              laser_task();
               break;
       }
 
