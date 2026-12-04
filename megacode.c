@@ -4,9 +4,11 @@
 #pragma config OSCIOFNC = OFF
 #pragma config SOSCSRC = DIG
 
+//global variables
 int OC3_steps = 0;
 int OC2_steps = 0;
 int timer1_flag = 0;
+int ball_collected = 0;
 
 // configure everything
 void config_ad(void){
@@ -138,6 +140,7 @@ void define(void){
   #define SPEED_MED 1500
   #define SPEED_HIGH 1000
   #define STEPS_90DEG 510 // number of steps to turn 90 deg // might be 470 (different milestone) 
+  #define STEPS_90DEG_IN_PLACE 255 // number of steps to turn 90 deg // might be 470 (different milestone) 
 
   #define THRESHOLD 600 // wall
   #define FRONT_THRESHOLD 600 // front wall
@@ -146,7 +149,9 @@ void define(void){
   #define SERVO_PERIOD 4999 // OC1RS for servo - always stays at this value. change duty cycle to change angle
   #define HOLDING_BALL 450 // duty cycle for servo angle to hold ball
   #define RELEASE_BALL 700 // duty cycle for servo to release ball
-  #define INITIAL 500 // initial angle for laser
+  #define INITIAL_BALL_SERVO_ANGLE 450 // initial angle for ball servo
+
+  #define INITIAL_LASER_SERVO_ANGLE 500
 }
 void __attribute__((interrupt, no_auto_psv)) _OC2Interrupt(void){
   _OC2IF = 0;
@@ -171,7 +176,7 @@ void check_all_states() {
     task = CANYON;
   } else if (BALL_COLLECTION_PHOTODIODE >= IR_THRESHOLD){
     task = COLLECTION;
-  } else if (!CL && WR >= THRESHOLD && WL >= THRESHOLD){
+  } else if (!CL && (WR >= THRESHOLD) && (WL >= THRESHOLD) && ball_collected){
     task = DROPOFF;
   } else if (!CL && !FL){
     task = LASER;
@@ -179,18 +184,18 @@ void check_all_states() {
 }
 
 void canyon(){
+    while(CL) {
   if (WF >= FRONT_THRESHOLD && WL >= THRESHOLD){
-      OC2_steps = 0;
-      // turn right
-      _LATA0 = 1;
+         OC2_steps = 0;
+        // turn right
+        _LATA0 = 1;
         _LATA1 = 0;
         OC2RS = SPEED_HIGH;
         OC3RS = SPEED_HIGH;
         OC2R = OC2RS / 2;
         OC3R = OC3RS / 2;
         OC3CON1bits.OCM = 0b000;
-      while (OC2_steps < STEPS_90DEG) {
-      }
+        while (OC2_steps < STEPS_90DEG) {}
         OC2CON1bits.OCM = 0b110;
         OC3CON1bits.OCM = 0b110;
     } 
@@ -220,6 +225,7 @@ void canyon(){
       _LATA0 = 0;
       _LATA1 = 0;
     }
+    }
 } // code from canyon milestone
 
 // functions from ball drop off milestone
@@ -230,6 +236,22 @@ void turn_off_motors() {
 void turn_right_90deg() {
     // turn right
     OC2_steps = 0;
+    _LATA0 = 1; // could have them both going forward (both at 0) because one motor is turned off in this fn
+    _LATA1 = 0;
+    OC2RS = SPEED_HIGH; // speed is set in every drive function with global defines, but it could be better to have it as a function parameter
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b000;
+    while (OC2_steps < STEPS_90DEG);
+    turn_off_motors(); //
+} 
+void turn_right_90deg_in_place() {
+    // turn right in place with wait functions so the steppers don't have to ramp up so fast
+    turn_off_motors();
+    wait(100);
+    OC2_steps = 0;
     _LATA0 = 1;
     _LATA1 = 0;
     OC2RS = SPEED_HIGH;
@@ -237,8 +259,8 @@ void turn_right_90deg() {
     OC2R = OC2RS / 2;
     OC3R = OC3RS / 2;
     OC2CON1bits.OCM = 0b110;
-    OC3CON1bits.OCM = 0b000;
-    while (OC2_steps < STEPS_90DEG);
+    OC3CON1bits.OCM = 0b110;
+    while (OC2_steps < STEPS_90DEG_IN_PLACE);
     turn_off_motors();
 } 
 void turn_left_90deg() {
@@ -253,6 +275,22 @@ void turn_left_90deg() {
     OC2CON1bits.OCM = 0b000;
     OC3CON1bits.OCM = 0b110;
     while (OC3_steps < STEPS_90DEG);
+    turn_off_motors();
+} 
+void turn_left_90deg_in_place() {
+    // turn right in place with wait functions so the steppers don't have to ramp up so fast
+    turn_off_motors();
+    wait(100);
+    OC3_steps = 0;
+    _LATA0 = 0;
+    _LATA1 = 1;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < STEPS_90DEG_IN_PLACE);
     turn_off_motors();
 } 
 void wait(int ms) {
@@ -298,6 +336,22 @@ void drive_backwards(int steps) {
     turn_off_motors();
 }
 
+//turns until it sees the line. The direction indicated is if it needs to turn left (0) or right (1))
+void turn_until_line(int direction){
+    turn_off_motors();
+    wait(100);
+    _LATA0 = direction;
+    _LATA1 = !direction;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (!CL);
+    turn_off_motors();
+}
+
 void exit_lander(){
   while (FL){
     _LATA0 = 0;
@@ -309,7 +363,8 @@ void exit_lander(){
     OC2CON1bits.OCM = 0b110;
     OC3CON1bits.OCM = 0b110;
   }
-  turn_left_90deg();
+  drive_fwd(500);
+  turn_until_line(0);
 }
 
 void dropoff (){
@@ -323,8 +378,7 @@ void dropoff (){
     OC1R = RELEASE_BALL;
     wait(1000);
     drive_backwards(280);
-    turn_left_90deg();
-    drive_fwd(1000);
+    turn_until_line(0);
   } else if (!BLACK_BALL){
     turn_off_motors();
     wait(500);
@@ -335,16 +389,24 @@ void dropoff (){
     OC1R = RELEASE_BALL;
     wait(1000);
     drive_backwards(280);
-    turn_right_90deg();
-    drive_fwd(1000);
+    turn_until_line(1);
   }
 }
 void laser_task(){
-  OC1R = INITIAL;
+  OC1R = INITIAL_LASER_SERVO_ANGLE;
   while (LASER_SENSOR <= IR_THRESHOLD){
     OC1R++;
   }
   _LATB8 = 1;
+}
+
+void laser_task_array(){
+    int num_angles_to_test = 150; // servo will start at the initial angle and count up by this amount, taking measurements along the way.
+    OC1R = INITIAL_LASER_SERVO_ANGLE;
+    while (LASER_SENSOR <= IR_THRESHOLD){
+      OC1R++;
+    }
+    _LATB8 = 1;
 }
 
 int main(void) {
@@ -364,9 +426,8 @@ int main(void) {
   OC3CON1bits.OCM = 0b110;
 
   exit_lander();
-
+  task = LINE;
   while (1){
-      task = LINE;
       switch (task){
           case LINE:
               // line following
@@ -376,13 +437,13 @@ int main(void) {
               break;
           case CANYON:
               canyon();
+              turn_off_motors();
               if (!CL && WR >= THRESHOLD){
-                turn_left_90deg();
-                task = LINE;
+                turn_until_line(0);
               } else if (!CL && WL >= THRESHOLD){
-                turn_right_90deg();
-                task = LINE;
+                turn_until_line(1);
               }
+                task = LINE;
               break;
           case COLLECTION:
               // triggered from check_all_states in LINE state
@@ -399,8 +460,10 @@ int main(void) {
               
               while (!CL) {}
               
-              turn_left_90deg();
+              turn_until_line(0);
               
+              ball_collected = 1; // set flag to indicate we have collected the ball
+            
               task = LINE; // after collection is complete, transition to line following again
               break;
           case DROPOFF:
