@@ -69,15 +69,19 @@ void config_pins(void){
     _ANSA2 = 0;
     _TRISA3 = 1;
     _ANSA3 = 0;
-    // sets pin 10 as digital input 
-    _TRISA4 = 1;
+    // sets pin 10 as digital output. MOSFET for laser turn on. DON'T USE AS INPUT IT DOESN'T WORK
+    _TRISA4 = 0;
+    
+    _TRISB4 = 1; // pin 9 is analog input for laser photodiode
+    _ANB4 = 1; // enable analog input on pin 9
     
     // pin 11 as analog input (this is set as laser photodiode input. pin 11 doesn't actually have analog input, problem?)
     // if ball collection photodiode can use digital input, we can switch laser photodiode to pin 15 because pin 15 has analog
-    _TRISB7 = 1; 
+    // now we're not using pin 11 i think
+    //_TRISB7 = 1; 
     //_ANSB7 = 1; 
-    // pin 12 as digital output
-    _TRISB8 = 0;
+    // pin 12 as digital input. Far Left QRD 
+    _TRISB8 = 1;
     //_ANSB8 = 0;
     // set pin 13 as digital input
     _TRISB9 = 1;
@@ -129,7 +133,7 @@ void define(void){
   #define WL ADC1BUF10 // wall left
   #define WR ADC1BUF11 // wall right
   #define BALL_COLLECTION_PHOTODIODE ADC1BUF12 // ir sensor for ball collection
-  #define LASER_SENSOR ADC1BUF7 // ir sensor for laser milestone
+  #define LASER_SENSOR ADC1BUF15 // ir sensor for laser milestone on 
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
   #define LASER_PIN _RB8
 
@@ -393,6 +397,7 @@ void dropoff (){
     drive_backwards(280);
     turn_until_line(1);
   }
+  ball_collected = 0; // now it has no ball again
 }
 void laser_task(){
   OC1R = INITIAL_LASER_SERVO_ANGLE;
@@ -402,13 +407,33 @@ void laser_task(){
   _LATB8 = 1;
 }
 
+int maxValue(int myArray[], size_t size) {
+    /* enforce the contract */
+    assert(myArray && size);
+    size_t i;
+    int maxValue = myArray[0];
+
+    for (i = 1; i < size; ++i) {
+        if ( myArray[i] > maxValue ) {
+            maxValue = myArray[i];
+        }
+    }
+    return maxValue;
+}
+
 void laser_task_array(){
     int num_angles_to_test = 150; // servo will start at the initial angle and count up by this amount, taking measurements along the way.
     
+    int ir_measurements[num_angles_to_test]; //array to store measurements
+    
     OC1R = INITIAL_LASER_SERVO_ANGLE;
-    while (LASER_SENSOR <= IR_THRESHOLD){
-      OC1R++;
+    for (i = 0; i < num_angles_to_test; i++) {
+        OC1R++;
+        ir_measurements[i] = LASER_SENSOR;
+        wait(10);
     }
+    OC1R = maxValue(ir_measurements, num_angles_to_test)
+    wait(500);
     _LATB8 = 1;
 }
 
