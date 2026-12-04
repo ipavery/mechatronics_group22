@@ -71,7 +71,9 @@ void config_pins(void){
     _ANSA3 = 0;
     // sets pin 10 as digital input 
     _TRISA4 = 1;
-    // pin 11 as analog input
+    
+    // pin 11 as analog input (this is set as laser photodiode input. pin 11 doesn't actually have analog input, problem?)
+    // if ball collection photodiode can use digital input, we can switch laser photodiode to pin 15 because pin 15 has analog
     _TRISB7 = 1; 
     //_ANSB7 = 1; 
     // pin 12 as digital output
@@ -402,6 +404,7 @@ void laser_task(){
 
 void laser_task_array(){
     int num_angles_to_test = 150; // servo will start at the initial angle and count up by this amount, taking measurements along the way.
+    
     OC1R = INITIAL_LASER_SERVO_ANGLE;
     while (LASER_SENSOR <= IR_THRESHOLD){
       OC1R++;
@@ -471,14 +474,10 @@ int main(void) {
               task = LINE;
               break;
           case LASER:
-              turn_left_90deg();
+              drive_fwd(500);
+              turn_until_line(0);
               while (WF>=THRESHOLD){
-                OC2RS = SPEED_HIGH;
-                OC3RS = SPEED_HIGH;
-                OC2R = OC2RS / 2;
-                OC3R = OC3RS / 2;          
-                OC2CON1bits.OCM = 0b110;
-                OC3CON1bits.OCM = 0b110;
+                  //LINE code not made yet
               }
               turn_off_motors();
               laser_task();
