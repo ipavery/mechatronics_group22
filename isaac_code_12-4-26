@@ -191,7 +191,7 @@ void check_all_states() {
     task = CANYON;
   } else if ((BALL_COLLECTION_PHOTODIODE >= IR_THRESHOLD) && !ball_collected){
     task = COLLECTION;
-  } else if (!CL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD) && ball_collected){
+  } else if (!CL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD) && ball_collected & !ball_dropped_off){
     task = DROPOFF;
   } else if (!CL && !FL && ball_dropped_off){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
     task = ENTER_LANDER_AND_LASER;
@@ -390,7 +390,7 @@ void dropoff (){
   if (BLACK_BALL){
     turn_off_motors();
     wait(500);
-    drive_backwards(250);
+    drive_backwards(300);
     turn_right_90deg();
     drive_fwd(100);
     // release ball
@@ -401,7 +401,7 @@ void dropoff (){
   } else if (!BLACK_BALL){
     turn_off_motors();
     wait(500);
-    drive_backwards(250);
+    drive_backwards(300);
     turn_left_90deg();
     drive_fwd(100);
     // release ball
@@ -410,7 +410,7 @@ void dropoff (){
     drive_backwards(250);
     turn_until_line(1);
   }
-  ball_collected = 0;// now it has no ball again
+  //ball_collected = 0;// now it has no ball again
   ball_dropped_off = 1;
 }
 
@@ -425,9 +425,9 @@ void laser_task(){
     _LATA4 = 0; // makes sure the laser starts off
     
     OC1R = INITIAL_LASER_SERVO_ANGLE;
-    while(LASER_SENSOR < 1800 && OC1R < FINAL_LASER_SERVO_ANGLE){
+    while(LASER_SENSOR < 1500 && OC1R < FINAL_LASER_SERVO_ANGLE){
         OC1R ++;
-        wait(5);
+        wait(7);
     }
     _LATA4 = 1;
 //  if (LASER_SENSOR <= IR_THRESHOLD){ // I don't know what the following five or so lines of code do, but this function seems to run without it. 
@@ -596,7 +596,7 @@ void do_collection() {
     while (OC2_steps < 210); // fine tuned for collection
     // end right turn
     
-    drive_fwd(650);
+    drive_fwd(600);
     wait(2000);
 
     //set motor directions to backwards and turn on pwm
