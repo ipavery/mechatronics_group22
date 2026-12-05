@@ -3,7 +3,7 @@
 #pragma config FNOSC = LPFRC
 #pragma config OSCIOFNC = OFF
 #pragma config SOSCSRC = DIG
-#pragma config ICS = PGx3
+//#pragma config ICS = PGx3 //enable for debugging, but make sure not to use pin 9 and 10 while debugging
 
 //global variables
 int OC3_steps = 0;
@@ -139,7 +139,7 @@ void define(void){
   #define WL ADC1BUF10 // wall left
   #define WR ADC1BUF11 // wall right
   #define BALL_COLLECTION_PHOTODIODE ADC1BUF12 // ir sensor for ball collection (pin 15)
-  #define LASER_SENSOR ADC1BUF15 // ir sensor for laser milestone on (should be pin 9 but that doesn't work?)
+  #define LASER_SENSOR ADC1BUF15 // ir sensor for laser milestone on (should be pin 9)
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
   #define LASER_PIN _RA4
 
@@ -155,9 +155,9 @@ void define(void){
   #define STEPS_90DEG 470 // number of steps to turn 90 deg // might be 470 (different milestone) 
   #define STEPS_90DEG_IN_PLACE 255 // number of steps to turn 90 deg // might be 470 (different milestone) 
 
-  #define THRESHOLD 600 // wall
+  #define WALL_LR_THRESHOLD 600 // wall
   #define FRONT_THRESHOLD 600 // front wall
-  #define IR_THRESHOLD 500
+  #define IR_THRESHOLD 1000
 
   #define SERVO_PERIOD 4999 // OC1RS for servo - always stays at this value. change duty cycle to change angle
   #define HOLDING_BALL 400 // duty cycle for servo angle to hold ball
@@ -185,20 +185,20 @@ enum {LINE, CANYON, COLLECTION, DROPOFF, LASER, STOP} task;
 enum {FWD, L, R, HL, HR} line;
 
 void check_all_states() {
-  if (CL && LL && RL && WR >= THRESHOLD && WL >= THRESHOLD){
+  if (CL && LL && RL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD)){
     task = CANYON;
   } else if (BALL_COLLECTION_PHOTODIODE >= IR_THRESHOLD){
     task = COLLECTION;
-  } else if (!CL && (WR >= THRESHOLD) && (WL >= THRESHOLD) && ball_collected){
-    task = DROPOFF;
-  } else if (!CL && !FL){
-    task = LASER;
+//  } else if (!CL && (WR >= THRESHOLD) && (WL >= THRESHOLD) && ball_collected){
+//    task = DROPOFF;
+//  } else if (!CL && !FL){
+//    task = LASER;
   } 
 }
 
 void canyon(){
     while(CL) {
-  if (WF >= FRONT_THRESHOLD && WL >= THRESHOLD){
+  if (WF >= FRONT_THRESHOLD && WL >= WALL_LR_THRESHOLD){
          OC2_steps = 0;
         // turn right
         _LATA0 = 1;
@@ -212,7 +212,7 @@ void canyon(){
         OC2CON1bits.OCM = 0b110;
         OC3CON1bits.OCM = 0b110;
     } 
-    if (WF >= FRONT_THRESHOLD && WR >= THRESHOLD){
+    if (WF >= FRONT_THRESHOLD && WR >= WALL_LR_THRESHOLD){
       OC3_steps = 0;
       // turn left
        _LATA0 = 0;
@@ -227,7 +227,7 @@ void canyon(){
         OC2CON1bits.OCM = 0b110;
         OC3CON1bits.OCM = 0b110;
     }
-    if (WF >= FRONT_THRESHOLD && WL <= THRESHOLD && WR <= THRESHOLD) {
+    if (WF >= FRONT_THRESHOLD && WL <= WALL_LR_THRESHOLD && WR <= WALL_LR_THRESHOLD) {
         OC2CON1bits.OCM = 0b000;
         OC3CON1bits.OCM = 0b000;
     } else {
@@ -458,39 +458,6 @@ void laser_task_array(){
     _LATB8 = 1;
 }
 
-
-//void follow_line(){
-//    if (!CL && !LL && RL ){
-//        // left
-//        OC2RS = LINE_FOLLOWING_SLOW_TURN;
-//        OC2R = OC2RS / 2;
-//        OC3RS = SLOW;
-//        OC3R = OC3RS / 2;
-//    }
-//    if (!CL && LL && !RL){
-//        // right
-//        OC2RS = SLOW;
-//        OC2R = OC2RS / 2;
-//        OC3RS = LINE_FOLLOWING_SLOW_TURN;
-//        OC3R = OC3RS / 2;
-//    }
-//    if (!CL  && LL  && RL){
-//        // forward
-//        OC2RS = LINE_FOLLOWING_FWD_SPEED;
-//        OC2R = OC2RS / 2;
-//        OC3RS = LINE_FOLLOWING_FWD_SPEED;
-//        OC3R = OC3RS / 2;
-//    }
-//    if (!CL  && !LL  && !RL){
-//        // forward
-//        OC2RS = LINE_FOLLOWING_FWD_SPEED;
-//        OC2R = OC2RS / 2;
-//        OC3RS = LINE_FOLLOWING_FWD_SPEED;
-//        OC3R = OC3RS / 2;
-//    }
-//    //check_all_states();
-//}
-
 //line following functions:
 void start_soft_left_turn() {
     OC2RS = LINE_FOLLOWING_SLOWISH_SPEED;
@@ -527,6 +494,94 @@ void start_motors() {
     OC2CON1bits.OCM = 0b110;
     OC3CON1bits.OCM = 0b110;
 }
+// end line following functions
+
+// follow line is a state machine
+void follow_line(){
+    switch (line){
+        // example: !CL is 1 when the middle QRD sees white
+        // CL is 1 when middle QRD sees black
+        case FWD:
+            if (!CL && !LL && RL ){
+                start_soft_left_turn();
+                line = L;
+            } else if (!CL && LL && !RL){ 
+                start_soft_right_turn();
+                line = R;
+            }
+            break;
+        case L:
+            if (!CL  && !RL){
+                start_fwd();
+                line = FWD;
+            } else if (!CL  && !LL  && !RL){
+                start_fwd();
+                line = FWD;
+            } else if (CL) {
+                //transition to hard left if the center QRD leaves the line
+                start_hard_left_turn();
+                line = HL;
+            }
+            break;
+        case R:
+            if (!CL && !LL){
+                start_fwd();
+                line = FWD;
+            } else if (!CL  && !LL  && !RL){
+                start_fwd();
+                line = FWD;
+            } else if (CL) {
+                //transition to hard right if the center QRD leaves the line
+                start_hard_right_turn();
+                line = HR;
+            }
+            break;
+        case HL:
+            // transition back to soft left turn if the center QRD comes back on
+            if (!CL) {
+                start_soft_left_turn();
+                line = L;
+            } else if (CL  && LL  && RL) {
+                // just go forward if all lines are lost (helps entering the canyon)
+                start_fwd();
+                line = FWD;
+            }
+            break;
+        case HR:
+            // transition back to soft right turn if the center QRD comes back on
+            if (!CL) {
+                start_soft_right_turn();
+                line = R;
+            } else if (CL  && LL  && RL) {
+                // just go forward if all lines are lost (helps entering the canyon)
+                start_fwd();
+                line = FWD;
+            }
+            break;
+    } // end line switch state
+} // end follow_line()
+
+void do_collection() {
+    // triggered from check_all_states in LINE state
+    turn_off_motors();
+    turn_right_90deg();
+    drive_fwd(800);
+    wait(2000);
+
+    //set motor directions to backwards and turn on pwm
+    _LATA0 = 1;
+    _LATA1 = 1;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+
+    while (CL); // keep backing up until you hit the line
+
+    drive_fwd(100);
+    turn_until_line(0);
+
+    ball_collected = 1; // set flag to indicate we have collected the ball
+    
+}
 
 int main(void) {
     _RCDIV = 0;
@@ -536,7 +591,7 @@ int main(void) {
     define();
     
     OC1RS = SERVO_PERIOD;
-    OC1R = INITIAL_LASER_SERVO_ANGLE;
+    OC1R = HOLDING_BALL;
     OC2RS = LINE_FOLLOWING_MED_SPEED;
     OC3RS = LINE_FOLLOWING_MED_SPEED;
     OC2R = OC2RS / 2;
@@ -544,101 +599,18 @@ int main(void) {
     
     wait(100);
     // get out of lander and turn left (all in the below function)
-    exit_lander();
-    task = LINE;
+    //exit_lander(); // comment out to test just line following
+    task = LINE; // start in line following state after exiting lander
     while(1) {
         switch (task){
             case LINE:
-                switch (line){
-                    // example: !CL is 1 when the middle QRD sees white
-                    // CL is 1 when middle QRD sees black
-                    case FWD:
-                        if (!CL && !LL && RL ){
-                            start_soft_left_turn();
-                            line = L;
-                        }
-                        if (!CL && LL && !RL){
-                            start_soft_right_turn();
-                            line = R;
-                        }
-                        break;
-                    case L:
-                        if (!CL  && !RL){
-                            start_fwd();
-                            line = FWD;
-                        }
-                        if (!CL  && !LL  && !RL){
-                            start_fwd();
-                            line = FWD;
-                        }
-                        
-                        //transition to hard left if the center QRD leaves the line
-                        if (CL) {
-                            start_hard_left_turn();
-                            line = HL;
-                        }
-                        break;
-                    case R:
-                        if (!CL && !LL){
-                            start_fwd();
-                            line = FWD;
-                        }
-                        if (!CL  && !LL  && !RL){
-                            start_fwd();
-                            line = FWD;
-                        }
-                        
-                        //transition to hard right if the center QRD leaves the line
-                        if (CL) {
-                            start_hard_right_turn();
-                            line = HR;
-                        }
-                        break;
-                    case HL:
-                        // transition back to soft left turn if the center QRD comes back on
-                        if (!CL) {
-                            start_soft_left_turn();
-                            line = L;
-                        }
-                        break;
-                    case HR:
-                        // transition back to soft right turn if the center QRD comes back on
-                        if (!CL) {
-                            start_soft_right_turn();
-                            line = R;
-                        }
-                        break;
-                } // end line switch state
-                //check_all_states();
+                follow_line();
+                check_all_states(); // this function changes the state to the different tasks
+                break;
+            case COLLECTION:
+                do_collection();
+                task = LINE; // after collection is complete, transition to line following again
                 break;
         } // end task switch state
-//        _LATA4 = 0;
-//        if(!FL && !CL){
-//            turn_off_motors();
-//            turn_left_90deg();
-//        }
-//        _LATA0 = 0;
-//        _LATA1 = 0;
-//        OC1R = INITIAL_LASER_SERVO_ANGLE;
-//        OC2RS = SPEED_HIGH;
-//        OC3RS = SPEED_HIGH;
-//        OC2R = OC2RS / 2;
-//        OC3R = OC3RS / 2;
-////        OC2CON1bits.OCM = 0b110;
-////        OC3CON1bits.OCM = 0b110;
-//        while (WF >= FRONT_THRESHOLD && WL >= FRONT_THRESHOLD && WR >= FRONT_THRESHOLD){
-//            turn_off_motors();
-//            #define LASER_SENSOR ADC1BUF15
-//            laser_task();
-//        }
-//        #define LASER_SENSOR ADC1BUF15
-//        laser_task();
-//        OC1R = INITIAL_LASER_SERVO_ANGLE;
-//        while (LASER_SENSOR <= IR_THRESHOLD){
-//            OC1R++;
-//        }
-//        _LATA4 = 1;
-       
     }// end while
-       
 } // end main
