@@ -10,6 +10,7 @@ int OC3_steps = 0;
 int OC2_steps = 0;
 int timer1_flag = 0;
 int ball_collected = 0;
+int ball_dropped_off = 0;
 
 // configure everything
 void config_ad(void){
@@ -192,7 +193,7 @@ void check_all_states() {
     task = COLLECTION;
   } else if (!CL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD) && ball_collected){
     task = DROPOFF;
-  } else if (!CL && !FL){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
+  } else if (!CL && !FL && ball_dropped_off){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
     task = ENTER_LANDER_AND_LASER;
   } 
 }
@@ -409,7 +410,8 @@ void dropoff (){
     drive_backwards(250);
     turn_until_line(1);
   }
-  ball_collected = 0; // now it has no ball again
+  ball_collected = 0;// now it has no ball again
+  ball_dropped_off = 1;
 }
 
 void enter_the_lander(){
@@ -627,8 +629,8 @@ int main(void) {
     
     wait(100);
     // get out of lander and turn left (all in the below function)
-    //exit_lander(); // be sure to comment this back in
-    task = ENTER_LANDER_AND_LASER; // start in line following state after exiting lander MAKE SURE YOU CHANGE THIS BACK TO LINE!!!!!
+    exit_lander(); // be sure to comment this back in
+    task = LINE; // start in line following state after exiting lander MAKE SURE YOU CHANGE THIS BACK TO LINE!!!!!
     //ball_collected = 1; // don't use this, unless you want to skip ball collection. 
     while(1) {
         switch (task){
@@ -649,7 +651,7 @@ int main(void) {
                 task = LINE;
                 break;
             case ENTER_LANDER_AND_LASER:
-                //enter_the_lander(); COMMENT THIS BACK IN
+                enter_the_lander(); //COMMENT THIS BACK IN
                 laser_task(); // laser_task or laser_task_array. LAser_task_array is more robust
                 task = STOP;
                 break;
