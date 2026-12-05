@@ -144,10 +144,11 @@ void define(void){
   #define LASER_PIN _RA4
 
   // line following - milestone 7
-  #define CONSTANT 1000
-  #define SLOW 500 // for slow turn
-  #define HARD 500 // for hard turn
-  #define TURNING 1500
+  #define LINE_FOLLOWING_MED_SPEED 800
+  #define SLOW 500 // for slow turn, not used?
+  #define LINE_FOLLOWING_SLOW_SPEED 2000 // for hard turn
+  #define LINE_FOLLOWING_SLOWISH_SPEED 1200 // for soft turn
+  #define LINE_FOLLOWING_FAST_SPEED 500
 
   #define SPEED_MED 1500
   #define SPEED_HIGH 800
@@ -364,6 +365,8 @@ void turn_until_line(int direction){
     OC3CON1bits.OCM = 0b110;
     while (CL);
     turn_off_motors();
+    _LATA0 = 0; //set direction back to forwards to get ready for line following
+    _LATA1 = 0;
 }
 
 void exit_lander(){
@@ -373,11 +376,11 @@ void exit_lander(){
     OC3RS = SPEED_HIGH;
     OC2R = OC2RS / 2;
     OC3R = OC3RS / 2;          
-    _LATA0 = 0;
+    _LATA0 = 0; //forwards!
     _LATA1 = 0;
     while (FL);
     turn_off_motors();
-    drive_fwd(100);
+    drive_fwd(150);
     turn_until_line(0);
 }
 
@@ -456,36 +459,73 @@ void laser_task_array(){
 }
 
 
-void follow_line(){
-    if (!CL && !LL && RL ){
-        // left
-        OC2RS = TURNING;
-        OC2R = OC2RS / 2;
-        OC3RS = SLOW;
-        OC3R = OC3RS / 2;
-    }
-    if (!CL && LL && !RL){
-        // right
-        OC2RS = SLOW;
-        OC2R = OC2RS / 2;
-        OC3RS = TURNING;
-        OC3R = OC3RS / 2;
-    }
-    if (!CL  && LL  && RL){
-        // forward
-        OC2RS = CONSTANT;
-        OC2R = OC2RS / 2;
-        OC3RS = CONSTANT;
-        OC3R = OC3RS / 2;
-    }
-    if (!CL  && !LL  && !RL){
-        // forward
-        OC2RS = CONSTANT;
-        OC2R = OC2RS / 2;
-        OC3RS = CONSTANT;
-        OC3R = OC3RS / 2;
-    }
-    //check_all_states();
+//void follow_line(){
+//    if (!CL && !LL && RL ){
+//        // left
+//        OC2RS = LINE_FOLLOWING_SLOW_TURN;
+//        OC2R = OC2RS / 2;
+//        OC3RS = SLOW;
+//        OC3R = OC3RS / 2;
+//    }
+//    if (!CL && LL && !RL){
+//        // right
+//        OC2RS = SLOW;
+//        OC2R = OC2RS / 2;
+//        OC3RS = LINE_FOLLOWING_SLOW_TURN;
+//        OC3R = OC3RS / 2;
+//    }
+//    if (!CL  && LL  && RL){
+//        // forward
+//        OC2RS = LINE_FOLLOWING_FWD_SPEED;
+//        OC2R = OC2RS / 2;
+//        OC3RS = LINE_FOLLOWING_FWD_SPEED;
+//        OC3R = OC3RS / 2;
+//    }
+//    if (!CL  && !LL  && !RL){
+//        // forward
+//        OC2RS = LINE_FOLLOWING_FWD_SPEED;
+//        OC2R = OC2RS / 2;
+//        OC3RS = LINE_FOLLOWING_FWD_SPEED;
+//        OC3R = OC3RS / 2;
+//    }
+//    //check_all_states();
+//}
+
+//line following functions:
+void start_soft_left_turn() {
+    OC2RS = LINE_FOLLOWING_SLOWISH_SPEED;
+    OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_MED_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_hard_left_turn() {
+    OC2CON1bits.OCM = 0b000; // hard turns stop one motor to get really fast turn speed
+    OC3RS = LINE_FOLLOWING_FAST_SPEED;
+    OC3R = OC3RS / 2;
+}
+void start_soft_right_turn() {
+    OC2RS = LINE_FOLLOWING_MED_SPEED;
+    OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_SLOWISH_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_hard_right_turn() {
+    OC2RS = LINE_FOLLOWING_FAST_SPEED;
+    OC2R = OC2RS / 2;
+    OC3CON1bits.OCM = 0b000;
+}
+void start_fwd() {
+    OC2RS = LINE_FOLLOWING_MED_SPEED;
+    OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_MED_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_motors() {
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
 }
 
 int main(void) {
@@ -497,8 +537,8 @@ int main(void) {
     
     OC1RS = SERVO_PERIOD;
     OC1R = INITIAL_LASER_SERVO_ANGLE;
-    OC2RS = SPEED_HIGH;
-    OC3RS = SPEED_HIGH;
+    OC2RS = LINE_FOLLOWING_MED_SPEED;
+    OC3RS = LINE_FOLLOWING_MED_SPEED;
     OC2R = OC2RS / 2;
     OC3R = OC3RS / 2;
     
@@ -506,15 +546,72 @@ int main(void) {
     // get out of lander and turn left (all in the below function)
     exit_lander();
     task = LINE;
-    while(1){
+    while(1) {
         switch (task){
-          case LINE:
-              // line following
-              
-              
-              check_all_states();
-              break;
-        
+            case LINE:
+                switch (line){
+                    // example: !CL is 1 when the middle QRD sees white
+                    // CL is 1 when middle QRD sees black
+                    case FWD:
+                        if (!CL && !LL && RL ){
+                            start_soft_left_turn();
+                            line = L;
+                        }
+                        if (!CL && LL && !RL){
+                            start_soft_right_turn();
+                            line = R;
+                        }
+                        break;
+                    case L:
+                        if (!CL  && !RL){
+                            start_fwd();
+                            line = FWD;
+                        }
+                        if (!CL  && !LL  && !RL){
+                            start_fwd();
+                            line = FWD;
+                        }
+                        
+                        //transition to hard left if the center QRD leaves the line
+                        if (CL) {
+                            start_hard_left_turn();
+                            line = HL;
+                        }
+                        break;
+                    case R:
+                        if (!CL && !LL){
+                            start_fwd();
+                            line = FWD;
+                        }
+                        if (!CL  && !LL  && !RL){
+                            start_fwd();
+                            line = FWD;
+                        }
+                        
+                        //transition to hard right if the center QRD leaves the line
+                        if (CL) {
+                            start_hard_right_turn();
+                            line = HR;
+                        }
+                        break;
+                    case HL:
+                        // transition back to soft left turn if the center QRD comes back on
+                        if (!CL) {
+                            start_soft_left_turn();
+                            line = L;
+                        }
+                        break;
+                    case HR:
+                        // transition back to soft right turn if the center QRD comes back on
+                        if (!CL) {
+                            start_soft_right_turn();
+                            line = R;
+                        }
+                        break;
+                } // end line switch state
+                //check_all_states();
+                break;
+        } // end task switch state
 //        _LATA4 = 0;
 //        if(!FL && !CL){
 //            turn_off_motors();
