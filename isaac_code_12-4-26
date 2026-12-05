@@ -3,6 +3,7 @@
 #pragma config FNOSC = LPFRC
 #pragma config OSCIOFNC = OFF
 #pragma config SOSCSRC = DIG
+#pragma config ICS = PGx3
 
 //global variables
 int OC3_steps = 0;
@@ -241,10 +242,9 @@ void canyon(){
 
 // functions from ball drop off milestone
 void turn_off_motors() {
-//    OC2CON1bits.OCM = 0b000;
-//    OC3CON1bits.OCM = 0b000;
-    OC2R = 0;
-    OC3R = 0;
+    // DON'T CHANGE THIS PLZ -isaac
+    OC2CON1bits.OCM = 0b000;
+    OC3CON1bits.OCM = 0b000;
 } 
 void turn_right_90deg() {
     // turn right
@@ -355,30 +355,30 @@ void turn_until_line(int direction){
     turn_off_motors();
     wait(100);
     _LATA0 = direction;
-    _LATA1 ^= _LATA0 ;
+    _LATA1 = !direction;
     OC2RS = SPEED_HIGH;
     OC3RS = SPEED_HIGH;
     OC2R = OC2RS / 2;
     OC3R = OC3RS / 2;
     OC2CON1bits.OCM = 0b110;
     OC3CON1bits.OCM = 0b110;
-    while (!CL);
+    while (CL);
     turn_off_motors();
 }
 
 void exit_lander(){
-  while (FL){
-    _LATA0 = 0;
-    _LATA1 = 0;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
     OC2RS = SPEED_HIGH;
     OC3RS = SPEED_HIGH;
     OC2R = OC2RS / 2;
     OC3R = OC3RS / 2;          
-    OC2CON1bits.OCM = 0b110;
-    OC3CON1bits.OCM = 0b110;
-  }
-  drive_fwd(500);
-  turn_until_line(0);
+    _LATA0 = 0;
+    _LATA1 = 0;
+    while (FL);
+    turn_off_motors();
+    drive_fwd(100);
+    turn_until_line(0);
 }
 
 void dropoff (){
@@ -503,8 +503,17 @@ int main(void) {
     OC3R = OC3RS / 2;
     
     wait(100);
+    // get out of lander and turn left (all in the below function)
+    exit_lander();
+    task = LINE;
     while(1){
-        // get out of lander and turn left
+        switch (task){
+          case LINE:
+              // line following
+              
+              
+              check_all_states();
+              break;
         
 //        _LATA4 = 0;
 //        if(!FL && !CL){
