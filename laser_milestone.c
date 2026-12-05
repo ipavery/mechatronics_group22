@@ -4,11 +4,13 @@
 #pragma config OSCIOFNC = OFF
 #pragma config SOSCSRC = DIG
 
+//global variables
 int OC3_steps = 0;
 int OC2_steps = 0;
 int timer1_flag = 0;
+int ball_collected = 0;
 
-
+// configure everything
 void config_ad(void){
     _ADON = 0;    // AD1CON1<15> -- Turn off A/D during config
     // AD1CON1 register
@@ -30,7 +32,7 @@ void config_ad(void){
                   // AD1CHS register) -- Selecting '0' here
                   // probably makes writing to the AD1CSSL
                   // register unnecessary.
-    _SMPI = 2;    // AD1CON2<6:2> -- Each conversion sent to 
+    _SMPI = 4;    // AD1CON2<6:2> -- Each conversion sent to 
                   // buffer
     _ALTS = 0;    // AD1CON2<0> -- Sample MUXA only
     // AD1CON3 register
@@ -48,6 +50,8 @@ void config_ad(void){
     _CSS11 = 1;
     _CSS10 = 1;
     _CSS9 = 1;
+    _CSS15 = 1;
+    _CSS12 = 1;
     _ADON = 1;    // AD1CON1<15> -- Turn on A/D
 } 
 void config_pins(void){
@@ -67,14 +71,20 @@ void config_pins(void){
     _ANSA2 = 0;
     _TRISA3 = 1;
     _ANSA3 = 0;
-    // sets pin 10 as digital input 
-    _TRISA4 = 1;
-    // pin 11 as analog input
-    _TRISB7 = 1; 
-    _ANSB7 = 1; 
-    // pin 12 as digital output
-    _TRISB8 = 0;
-    _ANSB8 = 0;
+    // sets pin 10 as digital output. MOSFET for laser turn on. DON'T USE AS INPUT IT DOESN'T WORK
+    _TRISA4 = 0;
+    
+    _TRISB4 = 1; // pin 9 is analog input for laser photodiode
+    _ANSB4 = 1; // enable analog input on pin 9
+    
+    // pin 11 as analog input (this is set as laser photodiode input. pin 11 doesn't actually have analog input, problem?)
+    // if ball collection photodiode can use digital input, we can switch laser photodiode to pin 15 because pin 15 has analog
+    // now we're not using pin 11 i think
+    //_TRISB7 = 1; 
+    //_ANSB7 = 1; 
+    // pin 12 as digital input. Far Left QRD 
+    _TRISB8 = 1;
+    //_ANSB8 = 0;
     // set pin 13 as digital input
     _TRISB9 = 1;
     // pin 15 as analog input
@@ -92,8 +102,8 @@ void config_pins(void){
 void config_oc_timer(void){
     OC1CON2bits.SYNCSEL = 0x1F;
     OC1CON1bits.OCTSEL = 0b111;
-    OC1CON1bits.OCM = 0b000;
-    OC1CON2bits.OCTRIG = 0;
+    OC1CON1bits.OCM = 0b110;
+    OC1CON2bits.OCTRIG = 0;    
 
     OC2CON2bits.SYNCSEL = 0x1F;
     OC2CON1bits.OCTSEL = 0b111;
@@ -120,14 +130,14 @@ void define(void){
   #define CL _RB2 // center line qrd
   #define LL _RA2 // left line qrd 
   #define RL _RA3 // right line qrd
-  #define FL _RA4 // far line qrd
+  #define FL _RB8 // far line qrd
   #define WF ADC1BUF9 // wall front
   #define WL ADC1BUF10 // wall left
   #define WR ADC1BUF11 // wall right
-  #define BALL_COLLECTION ADC1BUF12 // ir sensor for ball collection
-  #define LASER_SENSOR ADC1BUF7 // ir sensor for laser milestone
+  #define BALL_COLLECTION_PHOTODIODE ADC1BUF12 // ir sensor for ball collection
+  #define LASER_SENSOR ADC1BUF4 // ir sensor for laser milestone on 
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
-  #define LASER _RB8
+  #define LASER_PIN _RA4
 
   // line following - milestone 7
   #define CONSTANT 1000
@@ -137,16 +147,19 @@ void define(void){
 
   #define SPEED_MED 1500
   #define SPEED_HIGH 1000
-  #define STEPS_90DEG 510 // number of steps to turn 90 deg // might be 470 (different milestone) 
+  #define STEPS_90DEG 470 // number of steps to turn 90 deg // might be 470 (different milestone) 
+  #define STEPS_90DEG_IN_PLACE 255 // number of steps to turn 90 deg // might be 470 (different milestone) 
 
   #define THRESHOLD 600 // wall
   #define FRONT_THRESHOLD 600 // front wall
   #define IR_THRESHOLD 500
 
   #define SERVO_PERIOD 4999 // OC1RS for servo - always stays at this value. change duty cycle to change angle
-  #define HOLDING_BALL 450 // duty cycle for servo angle to hold ball
+  #define HOLDING_BALL 400 // duty cycle for servo angle to hold ball
   #define RELEASE_BALL 700 // duty cycle for servo to release ball
-  #define INITIAL 500 // initial angle for laser
+  #define INITIAL_BALL_SERVO_ANGLE 400 // initial angle for ball servo
+
+  #define INITIAL_LASER_SERVO_ANGLE 650
 }
 void __attribute__((interrupt, no_auto_psv)) _OC2Interrupt(void){
   _OC2IF = 0;
@@ -161,6 +174,105 @@ void __attribute__((__interrupt__, __shadow__)) _T1Interrupt(void){
     timer1_flag = 1;
     IFS0bits.T1IF = 0; //Reset Timer1 interrupt flag and Return from ISR
 }
+
+// states
+enum {LINE, CANYON, COLLECTION, DROPOFF, LASER, STOP} task;
+enum {FWD, L, R, HL, HR} line;
+
+void check_all_states() {
+  if (CL && LL && RL && WR >= THRESHOLD && WL >= THRESHOLD){
+    task = CANYON;
+  } else if (BALL_COLLECTION_PHOTODIODE >= IR_THRESHOLD){
+    task = COLLECTION;
+  } else if (!CL && (WR >= THRESHOLD) && (WL >= THRESHOLD) && ball_collected){
+    task = DROPOFF;
+  } else if (!CL && !FL){
+    task = LASER;
+  } 
+}
+
+void canyon(){
+    while(CL) {
+  if (WF >= FRONT_THRESHOLD && WL >= THRESHOLD){
+         OC2_steps = 0;
+        // turn right
+        _LATA0 = 1;
+        _LATA1 = 0;
+        OC2RS = SPEED_HIGH;
+        OC3RS = SPEED_HIGH;
+        OC2R = OC2RS / 2;
+        OC3R = OC3RS / 2;
+        OC3CON1bits.OCM = 0b000;
+        while (OC2_steps < STEPS_90DEG) {}
+        OC2CON1bits.OCM = 0b110;
+        OC3CON1bits.OCM = 0b110;
+    } 
+    if (WF >= FRONT_THRESHOLD && WR >= THRESHOLD){
+      OC3_steps = 0;
+      // turn left
+       _LATA0 = 0;
+        _LATA1 = 1;
+        OC2RS = SPEED_HIGH;
+        OC3RS = SPEED_HIGH;
+        OC2R = OC2RS / 2;
+        OC3R = OC3RS / 2;
+        OC2CON1bits.OCM = 0b000;
+      while (OC3_steps < STEPS_90DEG) {
+      }
+        OC2CON1bits.OCM = 0b110;
+        OC3CON1bits.OCM = 0b110;
+    }
+    if (WF >= FRONT_THRESHOLD && WL <= THRESHOLD && WR <= THRESHOLD) {
+        OC2CON1bits.OCM = 0b000;
+        OC3CON1bits.OCM = 0b000;
+    } else {
+      OC2RS = SPEED_HIGH;
+      OC3RS = SPEED_HIGH;
+      OC2R = OC2RS / 2;
+      OC3R = OC3RS / 2;
+      _LATA0 = 0;
+      _LATA1 = 0;
+    }
+    }
+} // code from canyon milestone
+
+// functions from ball drop off milestone
+void turn_off_motors() {
+//    OC2CON1bits.OCM = 0b000;
+//    OC3CON1bits.OCM = 0b000;
+    OC2R = 0;
+    OC3R = 0;
+} 
+void turn_right_90deg() {
+    // turn right
+    OC2_steps = 0;
+    _LATA0 = 1; // could have them both going forward (both at 0) because one motor is turned off in this fn
+    _LATA1 = 0;
+    OC2RS = SPEED_HIGH; // speed is set in every drive function with global defines, but it could be better to have it as a function parameter
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b000;
+    while (OC2_steps < STEPS_90DEG);
+    turn_off_motors(); //
+} 
+void turn_right_90deg_in_place() {
+    // turn right in place with wait functions so the steppers don't have to ramp up so fast
+    turn_off_motors();
+    wait(100);
+    OC2_steps = 0;
+    _LATA0 = 1;
+    _LATA1 = 0;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC2_steps < STEPS_90DEG_IN_PLACE);
+    turn_off_motors();
+} 
 void turn_left_90deg() {
     // turn left
     OC3_steps = 0;
@@ -168,47 +280,90 @@ void turn_left_90deg() {
     _LATA1 = 1;
     OC2RS = SPEED_HIGH;
     OC3RS = SPEED_HIGH;
-    OC2R = OC2RS / 2;
+    OC2R = 0;
     OC3R = OC3RS / 2;          
-    OC2CON1bits.OCM = 0b000;
+    OC2CON1bits.OCM = 0b110;
     OC3CON1bits.OCM = 0b110;
     while (OC3_steps < STEPS_90DEG);
     turn_off_motors();
 } 
-void turn_off_motors() {
-    OC2CON1bits.OCM = 0b000;
-    OC3CON1bits.OCM = 0b000;
+void turn_left_90deg_in_place() {
+    // turn right in place with wait functions so the steppers don't have to ramp up so fast
+    turn_off_motors();
+    wait(100);
+    OC3_steps = 0;
+    _LATA0 = 0;
+    _LATA1 = 1;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < STEPS_90DEG_IN_PLACE);
+    turn_off_motors();
 } 
-
-void laser(){
-  OC1R = INITIAL;
-  while (LASER_SENSOR <= IR_THRESHOLD){
-    OC1R++
-  }
-  _LATB8 = 1;
+void wait(int ms) {
+    T1CON = 0x00; //Stops the Timer1 and reset control reg.
+    TMR1 = 0x00; //Clear contents of the timer register
+    T1CONbits.TCKPS = 0b10; //set prescaler
+    PR1 = (ms/1000)*250000/64; //Load the Period register with the value 0xFFFF
+    IPC0bits.T1IP = 0x01; //Setup Timer1 interrupt for desired priority level
+    // (This example assigns level 1 priority)
+    
+    timer1_flag = 0;
+    T1CONbits.TON = 1; //Start Timer1 with prescaler settings at 1:1 and
+    //clock source set to the internal instruction cycle
+    while(!timer1_flag);
+    timer1_flag = 0;
+}
+void drive_fwd(int steps) {
+    // straight
+    OC3_steps = 0;
+    _LATA0 = 0;
+    _LATA1 = 0;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;          
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < steps);
+    turn_off_motors();
+}
+void drive_backwards(int steps) {
+    // backwards
+    OC3_steps = 0;
+    _LATA0 = 1;
+    _LATA1 = 1;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;          
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < steps);
+    turn_off_motors();
 }
 
-int main(void){
+//turns until it sees the line. The direction indicated is if it needs to turn left (0) or right (1))
+void turn_until_line(int direction){
+    turn_off_motors();
+    wait(100);
+    _LATA0 = direction;
+    _LATA1 ^= _LATA0 ;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (!CL);
+    turn_off_motors();
+}
 
-  _RCDIV = 0;
-  config_oc_timer();
-  config_pins();
-  config_ad();
-  define();
-
-  OC1RS = SERVO_PERIOD;
-  OC1R = INITIAL;
-  OC2RS = SPEED_HIGH;
-  OC3RS = SPEED_HIGH;
-  OC2R = OC2RS / 2;
-  OC3R = OC3RS / 2;     
-  OC2CON1bits.OCM = 0b110;
-  OC3CON1bits.OCM = 0b110;     
-
-  while (FL){}
-  turn_left_90deg();
-
-  while (WF>=THRESHOLD){
+void exit_lander(){
+  while (FL){
     _LATA0 = 0;
     _LATA1 = 0;
     OC2RS = SPEED_HIGH;
@@ -218,8 +373,161 @@ int main(void){
     OC2CON1bits.OCM = 0b110;
     OC3CON1bits.OCM = 0b110;
   }
-  turn_off_motors();
-  laser();
-  break;
-
+  drive_fwd(500);
+  turn_until_line(0);
 }
+
+void dropoff (){
+  if (BLACK_BALL){
+    turn_off_motors();
+    wait(500);
+    drive_backwards(250);
+    turn_right_90deg();
+    drive_fwd(100);
+    // release ball
+    OC1R = RELEASE_BALL;
+    wait(1000);
+    drive_backwards(280);
+    turn_until_line(0);
+  } else if (!BLACK_BALL){
+    turn_off_motors();
+    wait(500);
+    drive_backwards(250);
+    turn_left_90deg();
+    drive_fwd(100);
+    // release ball
+    OC1R = RELEASE_BALL;
+    wait(1000);
+    drive_backwards(280);
+    turn_until_line(1);
+  }
+  ball_collected = 0; // now it has no ball again
+}
+void laser_task(){
+//  OC1R = INITIAL_LASER_SERVO_ANGLE;
+    while (OC1R>600){
+        OC1R --;
+    }
+    wait(1000);
+    _LATA4 = 1;
+//  if (LASER_SENSOR <= IR_THRESHOLD){
+//    OC1R--;
+//  }
+//  if (LASER_SENSOR > IR_THRESHOLD){
+//    _LATA4 = 1;
+//  }
+}
+
+// Function to find maximum element
+int findMaxIndex(int arr[], int array_size){
+    
+    int max = arr[0];
+    int maxIndex = 0;
+
+    // Compare array elements
+    for (int i = 1; i < array_size; i++){
+        if (arr[i] > max) {
+            max = arr[i];
+            maxIndex = array_size;
+        }
+    }
+
+    return maxIndex;
+}
+
+void laser_task_array(){
+    int num_angles_to_test = 150; // servo will start at the initial angle and count up by this amount, taking measurements along the way.
+    
+    int ir_measurements[num_angles_to_test]; //array to store measurements
+    
+    OC1R = INITIAL_LASER_SERVO_ANGLE;
+    for (int i = 0; i < num_angles_to_test; i++) {
+        OC1R++;
+        ir_measurements[i] = LASER_SENSOR;
+        wait(10);
+    }
+    OC1R = findMaxIndex(ir_measurements, num_angles_to_test) + INITIAL_LASER_SERVO_ANGLE; // find the index in the array with maximum brightness and move the servo to it
+    wait(500);
+    _LATB8 = 1;
+}
+
+
+void follow_line(){
+    if (!CL && !LL && RL ){
+        // left
+        OC2RS = TURNING;
+        OC2R = OC2RS / 2;
+        OC3RS = SLOW;
+        OC3R = OC3RS / 2;
+    }
+    if (!CL && LL && !RL){
+        // right
+        OC2RS = SLOW;
+        OC2R = OC2RS / 2;
+        OC3RS = TURNING;
+        OC3R = OC3RS / 2;
+    }
+    if (!CL  && LL  && RL){
+        // forward
+        OC2RS = CONSTANT;
+        OC2R = OC2RS / 2;
+        OC3RS = CONSTANT;
+        OC3R = OC3RS / 2;
+    }
+    if (!CL  && !LL  && !RL){
+        // forward
+        OC2RS = CONSTANT;
+        OC2R = OC2RS / 2;
+        OC3RS = CONSTANT;
+        OC3R = OC3RS / 2;
+    }
+    //check_all_states();
+}
+
+int main(void) {
+    _RCDIV = 0;
+    config_oc_timer();
+    config_pins();
+    config_ad();
+    define();
+    
+    OC1RS = SERVO_PERIOD;
+    OC1R = INITIAL_LASER_SERVO_ANGLE;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+
+
+    while(1){
+        // get out of lander and turn left
+        _LATA4 = 0;
+        if(!FL && !CL){
+            turn_off_motors();
+            turn_left_90deg();
+        }
+        _LATA0 = 0;
+        _LATA1 = 0;
+        OC1R = INITIAL_LASER_SERVO_ANGLE;
+        OC2RS = SPEED_HIGH;
+        OC3RS = SPEED_HIGH;
+        OC2R = OC2RS / 2;
+        OC3R = OC3RS / 2;
+//        OC2CON1bits.OCM = 0b110;
+//        OC3CON1bits.OCM = 0b110;
+        while (WF >= FRONT_THRESHOLD && WL >= FRONT_THRESHOLD && WR >= FRONT_THRESHOLD){
+            turn_off_motors();
+            #define LASER_SENSOR ADC1BUF15
+            laser_task();
+        }
+//        #define LASER_SENSOR ADC1BUF15
+//        laser_task();
+//        OC1R = INITIAL_LASER_SERVO_ANGLE;
+//        while (LASER_SENSOR <= IR_THRESHOLD){
+//            OC1R++;
+//        }
+//        _LATA4 = 1;
+       
+    }// end while
+       
+} // end main
