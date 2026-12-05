@@ -153,10 +153,10 @@ void define(void){
   #define SPEED_MED 800
   #define SPEED_HIGH 500
   #define STEPS_90DEG 470 // number of steps to turn 90 deg // might be 470 (different milestone) 
-  #define STEPS_90DEG_IN_PLACE 230 // number of steps to turn 90 deg // might be 470 (different milestone) 
+  #define STEPS_90DEG_IN_PLACE 240 // number of steps to turn 90 deg // might be 470 (different milestone) 230 was too much in the cyn. so we are trying 210 - sam
 
   #define WALL_LR_THRESHOLD 550 // left-right wall
-  #define FRONT_THRESHOLD 670 // front wall
+  #define FRONT_THRESHOLD 600 // front wall
   #define IR_THRESHOLD 1800 // for photodiode sensing ball collection
 
   #define SERVO_PERIOD 4999 // OC1RS for servo - always stays at this value. change duty cycle to change angle
@@ -164,7 +164,8 @@ void define(void){
   #define RELEASE_BALL 700 // duty cycle for servo to release ball
   #define INITIAL_BALL_SERVO_ANGLE 400 // initial angle for ball servo
 
-  #define INITIAL_LASER_SERVO_ANGLE 650
+  #define INITIAL_LASER_SERVO_ANGLE 400
+  #define FINAL_LASER_SERVO_ANGLE 625
 }
 void __attribute__((interrupt, no_auto_psv)) _OC2Interrupt(void){
   _OC2IF = 0;
@@ -181,7 +182,7 @@ void __attribute__((__interrupt__, __shadow__)) _T1Interrupt(void){
 }
 
 // states
-enum {LINE, CANYON, COLLECTION, DROPOFF, LASER, STOP} task;
+enum {LINE, CANYON, COLLECTION, DROPOFF, ENTER_LANDER_AND_LASER, STOP} task;
 enum {FWD, L, R, HL, HR} line;
 
 void check_all_states() {
@@ -191,60 +192,12 @@ void check_all_states() {
     task = COLLECTION;
   } else if (!CL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD) && ball_collected){
     task = DROPOFF;
-//  } else if (!CL && !FL){
-//    task = LASER;
+  } else if (!CL && !FL){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
+    task = ENTER_LANDER_AND_LASER;
   } 
 }
 
-//void canyon(){
-//    // this runs in a while until the center QRD senses the line again
-//    while(CL) {
-//        if (WF >= FRONT_THRESHOLD && WL >= WALL_LR_THRESHOLD){
-//            OC2_steps = 0;
-//           // turn right
-//           _LATA0 = 1;
-//           _LATA1 = 0;
-//           OC2RS = SPEED_HIGH;
-//           OC3RS = SPEED_HIGH;
-//           OC2R = OC2RS / 2;
-//           OC3R = OC3RS / 2;
-//           OC3CON1bits.OCM = 0b000;
-//           while (OC2_steps < STEPS_90DEG) {} // wait until 90deg turn
-//           OC2CON1bits.OCM = 0b110;
-//           OC3CON1bits.OCM = 0b110;
-//        } else if (WF >= FRONT_THRESHOLD && WR >= WALL_LR_THRESHOLD){
-//          OC3_steps = 0;
-//          // turn left
-//           _LATA0 = 0;
-//            _LATA1 = 1;
-//            OC2RS = SPEED_HIGH;
-//            OC3RS = SPEED_HIGH;
-//            OC2R = OC2RS / 2;
-//            OC3R = OC3RS / 2;
-//            OC2CON1bits.OCM = 0b000;
-//          while (OC3_steps < STEPS_90DEG) {}
-//            OC2CON1bits.OCM = 0b110;
-//            OC3CON1bits.OCM = 0b110;
-//        }
-//        if (WF >= FRONT_THRESHOLD && WL <= WALL_LR_THRESHOLD && WR <= WALL_LR_THRESHOLD) {
-//            OC2CON1bits.OCM = 0b000;
-//            OC3CON1bits.OCM = 0b000;
-//        } else {
-//          OC2RS = SPEED_HIGH;
-//          OC3RS = SPEED_HIGH;
-//          OC2R = OC2RS / 2;
-//          OC3R = OC3RS / 2;
-//          _LATA0 = 0;
-//          _LATA1 = 0;
-//        }
-//    } // end while loop
-//    drive_fwd(120);
-//    if (WL <= WALL_LR_THRESHOLD) {
-//        turn_until_line(1); // turn right if the wall is on the left
-//    } else if (WR <= WALL_LR_THRESHOLD) {
-//        turn_until_line(0); // turn left if the wall is on the left
-//    }
-//} // code from canyon milestone
+//Me and Isaac deleted the old cyn code. We created the new cyn code found below: canyon2. The new code code compares left and right values, instead of useing thresholds. -sam
 
 void canyon2(){
     // this runs in a while until the center QRD senses the line again
@@ -318,10 +271,11 @@ void turn_right_90deg_in_place() {
     OC3RS = SPEED_MED;
     OC2R = OC2RS / 2;
     OC3R = OC3RS / 2;
-    OC2CON1bits.OCM = 0b110;
     OC3CON1bits.OCM = 0b110;
+    OC2CON1bits.OCM = 0b110;
     while (OC2_steps < STEPS_90DEG_IN_PLACE);
     turn_off_motors();
+    wait(100);
 } 
 void turn_left_90deg() {
     // turn left
@@ -352,6 +306,7 @@ void turn_left_90deg_in_place() {
     OC3CON1bits.OCM = 0b110;
     while (OC3_steps < STEPS_90DEG_IN_PLACE);
     turn_off_motors();
+    wait(100);
 } 
 void wait(int ms) {
     T1CON = 0x00; //Stops the Timer1 and reset control reg.
@@ -416,7 +371,7 @@ void turn_until_line(int direction){
 }
 
 void exit_lander(){
-    OC2CON1bits.OCM = 0b110;
+    OC2CON1bits.OCM = 0b110; //turn motor pwm on
     OC3CON1bits.OCM = 0b110;
     OC2RS = SPEED_HIGH;
     OC3RS = SPEED_HIGH;
@@ -426,7 +381,7 @@ void exit_lander(){
     _LATA1 = 0;
     while (FL);
     turn_off_motors();
-    drive_fwd(150);
+    drive_fwd(100);
     turn_until_line(0);
 }
 
@@ -440,7 +395,7 @@ void dropoff (){
     // release ball
     OC1R = RELEASE_BALL;
     wait(1000);
-    drive_backwards(280);
+    drive_backwards(250);
     turn_until_line(0);
   } else if (!BLACK_BALL){
     turn_off_motors();
@@ -451,19 +406,29 @@ void dropoff (){
     // release ball
     OC1R = RELEASE_BALL;
     wait(1000);
-    drive_backwards(280);
+    drive_backwards(250);
     turn_until_line(1);
   }
   ball_collected = 0; // now it has no ball again
 }
+
+void enter_the_lander(){
+    drive_fwd(50);
+    turn_left_90deg_in_place();
+    drive_fwd(1000);
+}
+
 void laser_task(){
-//  OC1R = INITIAL_LASER_SERVO_ANGLE;
-    while (OC1R>600){
-        OC1R --;
+    turn_off_motors();
+    _LATA4 = 0; // makes sure the laser starts off
+    
+    OC1R = INITIAL_LASER_SERVO_ANGLE;
+    while(LASER_SENSOR < 1800 && OC1R < FINAL_LASER_SERVO_ANGLE){
+        OC1R ++;
+        wait(5);
     }
-    wait(1000);
     _LATA4 = 1;
-//  if (LASER_SENSOR <= IR_THRESHOLD){
+//  if (LASER_SENSOR <= IR_THRESHOLD){ // I don't know what the following five or so lines of code do, but this function seems to run without it. 
 //    OC1R--;
 //  }
 //  if (LASER_SENSOR > IR_THRESHOLD){
@@ -489,7 +454,10 @@ int findMaxIndex(int arr[], int array_size){
 }
 
 void laser_task_array(){
-    int num_angles_to_test = 150; // servo will start at the initial angle and count up by this amount, taking measurements along the way.
+    turn_off_motors();
+    _LATA4 = 0; // move this to config pins. it makes sure the laser starts off
+    
+    int num_angles_to_test = FINAL_LASER_SERVO_ANGLE - INITIAL_LASER_SERVO_ANGLE; // servo will start at the initial angle and count up untill it arrives at the final angle. This number is the number of steps to take along the way..
     
     int ir_measurements[num_angles_to_test]; //array to store measurements
     
@@ -500,8 +468,8 @@ void laser_task_array(){
         wait(10);
     }
     OC1R = findMaxIndex(ir_measurements, num_angles_to_test) + INITIAL_LASER_SERVO_ANGLE; // find the index in the array with maximum brightness and move the servo to it
-    wait(500);
-    _LATB8 = 1;
+    wait(200);
+    _LATA4 = 1;
 }
 
 //line following functions:
@@ -659,8 +627,9 @@ int main(void) {
     
     wait(100);
     // get out of lander and turn left (all in the below function)
-    //exit_lander(); // comment out to test just line following
-    task = LINE; // start in line following state after exiting lander
+    //exit_lander(); // be sure to comment this back in
+    task = ENTER_LANDER_AND_LASER; // start in line following state after exiting lander MAKE SURE YOU CHANGE THIS BACK TO LINE!!!!!
+    //ball_collected = 1; // don't use this, unless you want to skip ball collection. 
     while(1) {
         switch (task){
             case LINE:
@@ -677,7 +646,16 @@ int main(void) {
                 break;
             case DROPOFF:
                 dropoff();
+                task = LINE;
                 break;
+            case ENTER_LANDER_AND_LASER:
+                //enter_the_lander(); COMMENT THIS BACK IN
+                laser_task(); // laser_task or laser_task_array. LAser_task_array is more robust
+                task = STOP;
+                break;
+            case STOP:
+                turn_off_motors();
+                while(1);
         } // end task switch state
     }// end while
 } // end main
