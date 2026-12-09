@@ -112,7 +112,7 @@ void config_oc_timer(void){
 
     OC2CON2bits.SYNCSEL = 0x1F;
     OC2CON1bits.OCTSEL = 0b111;
-    OC2CON1bits.OCM = 0b110;
+    OC2CON1bits.OCM = 0b000;
     OC2CON2bits.OCTRIG = 0;
 
     _OC2IF = 0;
@@ -121,7 +121,7 @@ void config_oc_timer(void){
     
     OC3CON2bits.SYNCSEL = 0x1F;
     OC3CON1bits.OCTSEL = 0b111;
-    OC3CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b000;
     OC3CON2bits.OCTRIG = 0;
     
     _OC3IF = 0;
@@ -144,29 +144,28 @@ void define(void){
   #define BLACK_BALL _RB9 // qrd for ball, black = 1, white = 0
   #define LASER_PIN _RA4
 
-  // line following - milestone 7
-  #define LINE_FOLLOWING_MED_SPEED 500
-  #define SLOW 500 // for slow turn, not used?
-  #define LINE_FOLLOWING_SLOW_SPEED 2000 // for hard turn
-  #define LINE_FOLLOWING_SLOWISH_SPEED 1200 // for soft turn
-  #define LINE_FOLLOWING_FAST_SPEED 400
+  // line following 
+  #define LINE_FOLLOWING_MED_SPEED 400 //500
+  #define LINE_FOLLOWING_SLOW_SPEED 2000 // for hard turn - NOT USED
+  #define LINE_FOLLOWING_SLOWISH_SPEED 1100 // for soft turn - 1200
+  #define LINE_FOLLOWING_FAST_SPEED 400 //400
 
-  #define SPEED_MED 800
-  #define SPEED_HIGH 500
+  #define SPEED_MED 500
+  #define SPEED_HIGH 440 //500
   #define STEPS_90DEG 470 // number of steps to turn 90 deg // might be 470 (different milestone) 
   #define STEPS_90DEG_IN_PLACE 240 // number of steps to turn 90 deg // might be 470 (different milestone) 230 was too much in the cyn. so we are trying 210 - sam
 
   #define WALL_LR_THRESHOLD 550 // left-right wall
-  #define FRONT_THRESHOLD 600 // front wall
-  #define IR_THRESHOLD 1800 // for photodiode sensing ball collection
+  #define FRONT_THRESHOLD 450 // front wall
+  #define IR_THRESHOLD 1750 // for photodiode sensing ball collection
 
   #define SERVO_PERIOD 4999 // OC1RS for servo - always stays at this value. change duty cycle to change angle
   #define HOLDING_BALL 400 // duty cycle for servo angle to hold ball
   #define RELEASE_BALL 700 // duty cycle for servo to release ball
   #define INITIAL_BALL_SERVO_ANGLE 400 // initial angle for ball servo
 
-  #define INITIAL_LASER_SERVO_ANGLE 400
-  #define FINAL_LASER_SERVO_ANGLE 625
+  #define INITIAL_LASER_SERVO_ANGLE 500
+  #define FINAL_LASER_SERVO_ANGLE 600
 }
 void __attribute__((interrupt, no_auto_psv)) _OC2Interrupt(void){
   _OC2IF = 0;
@@ -183,7 +182,7 @@ void __attribute__((__interrupt__, __shadow__)) _T1Interrupt(void){
 }
 
 // states
-enum {LINE, CANYON, COLLECTION, DROPOFF, ENTER_LANDER_AND_LASER, STOP} task;
+enum {LINE, CANYON, COLLECTION, DROPOFF, ENTER_LANDER, STOP, LASER_TASK} task;
 enum {FWD, L, R, HL, HR} line;
 
 void check_all_states() {
@@ -194,20 +193,199 @@ void check_all_states() {
   } else if (!CL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD) && ball_collected & !ball_dropped_off){
     task = DROPOFF;
   } else if (!CL && !FL && ball_dropped_off){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
-    task = ENTER_LANDER_AND_LASER;
+    task = ENTER_LANDER;
   } 
 }
 
-//Me and Isaac deleted the old cyn code. We created the new cyn code found below: canyon2. The new code code compares left and right values, instead of useing thresholds. -sam
-
-void canyon2(){
-    // this runs in a while until the center QRD senses the line again
+//turns until it sees the line. The direction indicated is if it needs to turn left (0) or right (1))
+void turn_until_line(int direction){
+    turn_off_motors();
+    wait(100);
+    _LATA0 = direction;
+    _LATA1 = !direction;
     OC2RS = SPEED_HIGH;
     OC3RS = SPEED_HIGH;
     OC2R = OC2RS / 2;
     OC3R = OC3RS / 2;
-    _LATA0 = 0; //go forward initially
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (CL);
+    //turn_off_motors();
+    _LATA0 = 0; //set direction back to forwards to get ready for line following
     _LATA1 = 0;
+}
+
+void exit_lander(){
+    OC2CON1bits.OCM = 0b110; //turn motor pwm on
+    OC3CON1bits.OCM = 0b110;
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;          
+    _LATA0 = 0; //forwards!
+    _LATA1 = 0;
+    while (FL);
+    turn_off_motors();
+    drive_fwd(80);
+    turn_until_line(0);
+}
+
+//line following functions:
+void start_soft_left_turn() {
+    OC2RS = LINE_FOLLOWING_SLOWISH_SPEED;
+    OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_MED_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_hard_left_turn() {
+    OC2CON1bits.OCM = 0b000; // hard turns stop one motor to get really fast turn speed
+    OC3RS = LINE_FOLLOWING_FAST_SPEED;
+    OC3R = OC3RS / 2;
+}
+void start_soft_right_turn() {
+    OC2RS = LINE_FOLLOWING_MED_SPEED;
+    OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_SLOWISH_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_hard_right_turn() {
+    OC2RS = LINE_FOLLOWING_FAST_SPEED;
+    OC2R = OC2RS / 2;
+    OC3CON1bits.OCM = 0b000;
+}
+void start_fwd() {
+    OC2RS = 400;
+    OC2R = OC2RS / 2;
+    OC3RS = 400;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_motors() {
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+}
+// end line following functions
+
+// follow line is a state machine
+void follow_line(){
+    switch (line){
+        // example: !CL is 1 when the middle QRD sees white
+        // CL is 1 when middle QRD sees black
+        case FWD:
+            if (!CL && !LL && RL ){
+                start_soft_left_turn();
+                line = L;
+            } else if (!CL && LL && !RL){ 
+                start_soft_right_turn();
+                line = R;
+            }
+            break;
+        case L:
+            if (!CL  && !RL){
+                start_fwd();
+                line = FWD;
+            } else if (!CL  && !LL  && !RL){
+                start_fwd();
+                line = FWD;
+            } else if (CL) {
+                //transition to hard left if the center QRD leaves the line
+                start_hard_left_turn();
+                line = HL;
+            }
+            break;
+        case R:
+            if (!CL && !LL){
+                start_fwd();
+                line = FWD;
+            } else if (!CL  && !LL  && !RL){
+                start_fwd();
+                line = FWD;
+            } else if (CL) {
+                //transition to hard right if the center QRD leaves the line
+                start_hard_right_turn();
+                line = HR;
+            }
+            break;
+        case HL:
+            // transition back to soft left turn if the center QRD comes back on
+            if (!CL) {
+                start_soft_left_turn();
+                line = L;
+            } else if (CL  && LL  && RL) {
+                // just go forward if all lines are lost (helps entering the canyon)
+                start_fwd();
+                line = FWD;
+            }
+            break;
+        case HR:
+            // transition back to soft right turn if the center QRD comes back on
+            if (!CL) {
+                start_soft_right_turn();
+                line = R;
+            } else if (CL  && LL  && RL) {
+                // just go forward if all lines are lost (helps entering the canyon)
+                start_fwd();
+                line = FWD;
+            }
+            break;
+    } // end line switch state
+} // end follow_line()
+
+void do_collection() {
+    // triggered from check_all_states in LINE state
+    turn_off_motors();
+    wait(50);
+    drive_backwards(50); //drive backwards to line up with the ball collection
+    
+    // turn right in place with wait functions so the steppers don't have to ramp up so fast
+    wait(200);
+    OC2_steps = 0;
+    _LATA0 = 1;
+    _LATA1 = 0;
+    OC2RS = SPEED_MED;
+    OC3RS = SPEED_MED;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC2_steps < 210); // fine tuned for collection
+    // end right turn
+    
+    drive_fwd(530);
+    wait(1000);
+
+    //set motor directions to backwards and turn on pwm
+    _LATA0 = 1;
+    _LATA1 = 1;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+
+    while (CL); // keep backing up until you hit the line
+
+    drive_fwd(120);
+    turn_until_line(0);
+
+    ball_collected = 1; // set flag to indicate we have collected the ball
+}
+
+void start_fwd_cyn() {
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    _LATA0 = 0; //go forward
+    _LATA1 = 0;
+}
+
+//new canyon code 
+//compares left and right values, instead of using thresholds. -sam
+void canyon2(){
+    int started_correction = 0;
+    
+    // this runs in a while loop until the center QRD senses the line again
+    start_fwd_cyn();
     start_motors(); // make sure both motor pwms are on
     
     while(CL) {
@@ -217,29 +395,44 @@ void canyon2(){
             turn_right_90deg_in_place();
            
            start_motors();
-           _LATA0 = 0; //go forward
-           _LATA1 = 0;
-           OC2RS = SPEED_HIGH;
-            OC3RS = SPEED_HIGH;
+           start_fwd_cyn();
         } else if ((WF >= FRONT_THRESHOLD) && (WR > WL)){
           
             // turn left
-             turn_left_90deg_in_place();
+         turn_left_90deg_in_place();
 
-              start_motors();
-             _LATA0 = 0; //go forward
-              _LATA1 = 0;
-              OC2RS = SPEED_HIGH;
-              OC3RS = SPEED_HIGH;
-        } 
+          start_motors();
+          start_fwd_cyn();
+        } else if (WR > 1500 && !started_correction) {
+           started_correction = 1;
+           OC2_steps = 0;
+           OC3_steps = 0;
+           OC2RS = SPEED_HIGH+20;
+           OC3RS = SPEED_HIGH-20;
+           OC2R = OC2RS / 2;
+           OC3R = OC3RS / 2;
+        } else if (WL > 1500 && !started_correction) {
+           started_correction = 1;
+           OC2_steps = 0;
+           OC3_steps = 0;
+           OC2RS = SPEED_HIGH-20;
+           OC3RS = SPEED_HIGH+20;
+           OC2R = OC2RS / 2;
+           OC3R = OC3RS / 2;
+        }
+        
+        if (started_correction && ((OC2_steps > 100) || (OC3_steps > 100))) {
+            started_correction = 0;
+            start_fwd_cyn();
+        }
     } // end while loop
-    drive_fwd(120);
+    drive_fwd(100); //120
     if (WL >= WR) {
         turn_until_line(1); // turn right if the wall is on the left
     } else if (WR >= WL) {
         turn_until_line(0); // turn left if the wall is on the left
     }
-} // code from canyon milestone
+} 
 
 // functions from ball drop off milestone
 void turn_off_motors() {
@@ -353,61 +546,28 @@ void drive_backwards(int steps) {
     turn_off_motors();
 }
 
-//turns until it sees the line. The direction indicated is if it needs to turn left (0) or right (1))
-void turn_until_line(int direction){
-    turn_off_motors();
-    wait(100);
-    _LATA0 = direction;
-    _LATA1 = !direction;
-    OC2RS = SPEED_HIGH;
-    OC3RS = SPEED_HIGH;
-    OC2R = OC2RS / 2;
-    OC3R = OC3RS / 2;
-    OC2CON1bits.OCM = 0b110;
-    OC3CON1bits.OCM = 0b110;
-    while (CL);
-    turn_off_motors();
-    _LATA0 = 0; //set direction back to forwards to get ready for line following
-    _LATA1 = 0;
-}
-
-void exit_lander(){
-    OC2CON1bits.OCM = 0b110; //turn motor pwm on
-    OC3CON1bits.OCM = 0b110;
-    OC2RS = SPEED_HIGH;
-    OC3RS = SPEED_HIGH;
-    OC2R = OC2RS / 2;
-    OC3R = OC3RS / 2;          
-    _LATA0 = 0; //forwards!
-    _LATA1 = 0;
-    while (FL);
-    turn_off_motors();
-    drive_fwd(100);
-    turn_until_line(0);
-}
-
 void dropoff (){
   if (BLACK_BALL){
     turn_off_motors();
-    wait(500);
-    drive_backwards(300);
-    turn_right_90deg();
-    drive_fwd(100);
+    wait(100);
+    drive_backwards(150);
+    turn_right_90deg_in_place();
+    drive_fwd(250);
     // release ball
     OC1R = RELEASE_BALL;
-    wait(1000);
-    drive_backwards(250);
+    wait(250);
+    drive_backwards(180);
     turn_until_line(0);
   } else if (!BLACK_BALL){
     turn_off_motors();
-    wait(500);
-    drive_backwards(300);
-    turn_left_90deg();
-    drive_fwd(100);
+    wait(100);
+    drive_backwards(150);
+    turn_left_90deg_in_place();
+    drive_fwd(250);
     // release ball
     OC1R = RELEASE_BALL;
-    wait(1000);
-    drive_backwards(250);
+    wait(250);
+    drive_backwards(180);
     turn_until_line(1);
   }
   //ball_collected = 0;// now it has no ball again
@@ -416,8 +576,25 @@ void dropoff (){
 
 void enter_the_lander(){
     drive_fwd(50);
-    turn_left_90deg_in_place();
-    drive_fwd(1000);
+    turn_until_line(0);
+    
+    OC2_steps = 0;
+    OC3_steps = 0;
+    while (OC2_steps < 1000) {
+        follow_line();
+    }
+    
+    OC2_steps = 0;
+    _LATA0 = 1;
+    _LATA1 = 0;
+    OC2RS = SPEED_MED;
+    OC3RS = SPEED_MED;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC2_steps < 5); // fine tuned to point exactly at the laser center
+    turn_off_motors();
 }
 
 void laser_task(){
@@ -425,6 +602,21 @@ void laser_task(){
     _LATA4 = 0; // makes sure the laser starts off
     
     OC1R = INITIAL_LASER_SERVO_ANGLE;
+    
+        
+    OC3_steps = 0;
+    _LATA0 = 0;
+    _LATA1 = 1;
+    OC2RS = SPEED_MED;
+    OC3RS = SPEED_MED;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    OC2CON1bits.OCM = 0b110;
+    OC3CON1bits.OCM = 0b110;
+    while (OC3_steps < 25);
+    turn_off_motors();
+    
+    
     while(LASER_SENSOR < 1500 && OC1R < FINAL_LASER_SERVO_ANGLE){
         OC1R ++;
         wait(7);
@@ -437,7 +629,6 @@ void laser_task(){
 //    _LATA4 = 1;
 //  }
 }
-
 // Function to find maximum element
 int findMaxIndex(int arr[], int array_size){
     
@@ -448,13 +639,12 @@ int findMaxIndex(int arr[], int array_size){
     for (int i = 1; i < array_size; i++){
         if (arr[i] > max) {
             max = arr[i];
-            maxIndex = array_size;
+            maxIndex = i;
         }
     }
 
     return maxIndex;
 }
-
 void laser_task_array(){
     turn_off_motors();
     _LATA4 = 0; // move this to config pins. it makes sure the laser starts off
@@ -469,148 +659,9 @@ void laser_task_array(){
         ir_measurements[i] = LASER_SENSOR;
         wait(10);
     }
-    OC1R = findMaxIndex(ir_measurements, num_angles_to_test) + INITIAL_LASER_SERVO_ANGLE; // find the index in the array with maximum brightness and move the servo to it
+    OC1R = findMaxIndex(ir_measurements, num_angles_to_test) + INITIAL_LASER_SERVO_ANGLE - 5; // find the index in the array with maximum brightness and move the servo to it
     wait(200);
     _LATA4 = 1;
-}
-
-//line following functions:
-void start_soft_left_turn() {
-    OC2RS = LINE_FOLLOWING_SLOWISH_SPEED;
-    OC2R = OC2RS / 2;
-    OC3RS = LINE_FOLLOWING_MED_SPEED;
-    OC3R = OC3RS / 2;
-    start_motors();
-}
-void start_hard_left_turn() {
-    OC2CON1bits.OCM = 0b000; // hard turns stop one motor to get really fast turn speed
-    OC3RS = LINE_FOLLOWING_FAST_SPEED;
-    OC3R = OC3RS / 2;
-}
-void start_soft_right_turn() {
-    OC2RS = LINE_FOLLOWING_MED_SPEED;
-    OC2R = OC2RS / 2;
-    OC3RS = LINE_FOLLOWING_SLOWISH_SPEED;
-    OC3R = OC3RS / 2;
-    start_motors();
-}
-void start_hard_right_turn() {
-    OC2RS = LINE_FOLLOWING_FAST_SPEED;
-    OC2R = OC2RS / 2;
-    OC3CON1bits.OCM = 0b000;
-}
-void start_fwd() {
-    OC2RS = LINE_FOLLOWING_MED_SPEED;
-    OC2R = OC2RS / 2;
-    OC3RS = LINE_FOLLOWING_MED_SPEED;
-    OC3R = OC3RS / 2;
-    start_motors();
-}
-void start_motors() {
-    OC2CON1bits.OCM = 0b110;
-    OC3CON1bits.OCM = 0b110;
-}
-// end line following functions
-
-// follow line is a state machine
-void follow_line(){
-    switch (line){
-        // example: !CL is 1 when the middle QRD sees white
-        // CL is 1 when middle QRD sees black
-        case FWD:
-            if (!CL && !LL && RL ){
-                start_soft_left_turn();
-                line = L;
-            } else if (!CL && LL && !RL){ 
-                start_soft_right_turn();
-                line = R;
-            }
-            break;
-        case L:
-            if (!CL  && !RL){
-                start_fwd();
-                line = FWD;
-            } else if (!CL  && !LL  && !RL){
-                start_fwd();
-                line = FWD;
-            } else if (CL) {
-                //transition to hard left if the center QRD leaves the line
-                start_hard_left_turn();
-                line = HL;
-            }
-            break;
-        case R:
-            if (!CL && !LL){
-                start_fwd();
-                line = FWD;
-            } else if (!CL  && !LL  && !RL){
-                start_fwd();
-                line = FWD;
-            } else if (CL) {
-                //transition to hard right if the center QRD leaves the line
-                start_hard_right_turn();
-                line = HR;
-            }
-            break;
-        case HL:
-            // transition back to soft left turn if the center QRD comes back on
-            if (!CL) {
-                start_soft_left_turn();
-                line = L;
-            } else if (CL  && LL  && RL) {
-                // just go forward if all lines are lost (helps entering the canyon)
-                start_fwd();
-                line = FWD;
-            }
-            break;
-        case HR:
-            // transition back to soft right turn if the center QRD comes back on
-            if (!CL) {
-                start_soft_right_turn();
-                line = R;
-            } else if (CL  && LL  && RL) {
-                // just go forward if all lines are lost (helps entering the canyon)
-                start_fwd();
-                line = FWD;
-            }
-            break;
-    } // end line switch state
-} // end follow_line()
-
-void do_collection() {
-    // triggered from check_all_states in LINE state
-    turn_off_motors();
-    drive_backwards(150); //drive backwards to line up with the ball collection
-    
-    // turn right in place with wait functions so the steppers don't have to ramp up so fast
-    wait(200);
-    OC2_steps = 0;
-    _LATA0 = 1;
-    _LATA1 = 0;
-    OC2RS = SPEED_MED;
-    OC3RS = SPEED_MED;
-    OC2R = OC2RS / 2;
-    OC3R = OC3RS / 2;
-    OC2CON1bits.OCM = 0b110;
-    OC3CON1bits.OCM = 0b110;
-    while (OC2_steps < 210); // fine tuned for collection
-    // end right turn
-    
-    drive_fwd(600);
-    wait(2000);
-
-    //set motor directions to backwards and turn on pwm
-    _LATA0 = 1;
-    _LATA1 = 1;
-    OC2CON1bits.OCM = 0b110;
-    OC3CON1bits.OCM = 0b110;
-
-    while (CL); // keep backing up until you hit the line
-
-    drive_fwd(100);
-    turn_until_line(0);
-
-    ball_collected = 1; // set flag to indicate we have collected the ball
 }
 
 int main(void) {
@@ -650,9 +701,13 @@ int main(void) {
                 dropoff();
                 task = LINE;
                 break;
-            case ENTER_LANDER_AND_LASER:
+            case ENTER_LANDER:
                 enter_the_lander(); //COMMENT THIS BACK IN
-                laser_task(); // laser_task or laser_task_array. LAser_task_array is more robust
+                
+                task = LASER_TASK;
+                break;
+            case LASER_TASK:
+                laser_task_array(); // laser_task or laser_task_array. LAser_task_array is more robust
                 task = STOP;
                 break;
             case STOP:
