@@ -192,7 +192,7 @@ void check_all_states() {
     task = COLLECTION;
   } else if (!CL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD) && ball_collected & !ball_dropped_off){
     task = DROPOFF;
-  } else if (!CL && !FL && ball_dropped_off){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
+  } else if (!CL && !FL && !LL && ball_dropped_off){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
     task = ENTER_LANDER_AND_LASER;
   } 
 }
