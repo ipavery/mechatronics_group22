@@ -147,7 +147,7 @@ void define(void){
   // line following 
   #define LINE_FOLLOWING_MED_SPEED 400 //500
   #define LINE_FOLLOWING_SLOW_SPEED 2000 // for hard turn - NOT USED
-  #define LINE_FOLLOWING_SLOWISH_SPEED 1100 // for soft turn - 1200
+  #define LINE_FOLLOWING_SLOWISH_SPEED 800 // for soft turn - 1200
   #define LINE_FOLLOWING_FAST_SPEED 400 //400
 
   #define SPEED_MED 500
@@ -182,7 +182,7 @@ void __attribute__((__interrupt__, __shadow__)) _T1Interrupt(void){
 }
 
 // states
-enum {LINE, CANYON, COLLECTION, DROPOFF, ENTER_LANDER_AND_LASER, STOP} task;
+enum {LINE, CANYON, COLLECTION, DROPOFF, ENTER_LANDER, STOP, LASER_TASK} task;
 enum {FWD, L, R, HL, HR} line;
 
 void check_all_states() {
@@ -193,7 +193,7 @@ void check_all_states() {
   } else if (!CL && (WR >= WALL_LR_THRESHOLD) && (WL >= WALL_LR_THRESHOLD) && ball_collected & !ball_dropped_off){
     task = DROPOFF;
   } else if (!CL && !FL && !LL && ball_dropped_off){ //MAYBE IF THERE ARE PROBLEMS AND THE ROBOT TRYS TO ENTER TOO SOON, CHECK FLAGS BEFORE DOING THIS. 
-    task = ENTER_LANDER_AND_LASER;
+    task = ENTER_LANDER;
   } 
 }
 
@@ -210,7 +210,7 @@ void turn_until_line(int direction){
     OC2CON1bits.OCM = 0b110;
     OC3CON1bits.OCM = 0b110;
     while (CL);
-    turn_off_motors();
+    //turn_off_motors();
     _LATA0 = 0; //set direction back to forwards to get ready for line following
     _LATA1 = 0;
 }
@@ -234,6 +234,13 @@ void exit_lander(){
 void start_soft_left_turn() {
     OC2RS = LINE_FOLLOWING_SLOWISH_SPEED;
     OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_FAST_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_soft_left_turn_lander() {
+    OC2RS = LINE_FOLLOWING_SLOWISH_SPEED;
+    OC2R = OC2RS / 2;
     OC3RS = LINE_FOLLOWING_MED_SPEED;
     OC3R = OC3RS / 2;
     start_motors();
@@ -244,6 +251,13 @@ void start_hard_left_turn() {
     OC3R = OC3RS / 2;
 }
 void start_soft_right_turn() {
+    OC2RS = LINE_FOLLOWING_FAST_SPEED;
+    OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_SLOWISH_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_soft_right_turn_lander() {
     OC2RS = LINE_FOLLOWING_MED_SPEED;
     OC2R = OC2RS / 2;
     OC3RS = LINE_FOLLOWING_SLOWISH_SPEED;
@@ -256,9 +270,16 @@ void start_hard_right_turn() {
     OC3CON1bits.OCM = 0b000;
 }
 void start_fwd() {
-    OC2RS = 450;
+    OC2RS = LINE_FOLLOWING_FAST_SPEED;
     OC2R = OC2RS / 2;
-    OC3RS = 450;
+    OC3RS = LINE_FOLLOWING_FAST_SPEED;
+    OC3R = OC3RS / 2;
+    start_motors();
+}
+void start_fwd_lander() {
+    OC2RS = LINE_FOLLOWING_MED_SPEED;
+    OC2R = OC2RS / 2;
+    OC3RS = LINE_FOLLOWING_MED_SPEED;
     OC3R = OC3RS / 2;
     start_motors();
 }
@@ -293,6 +314,7 @@ void follow_line(){
                 //transition to hard left if the center QRD leaves the line
                 start_hard_left_turn();
                 line = HL;
+                start_tmr();
             }
             break;
         case R:
@@ -306,27 +328,75 @@ void follow_line(){
                 //transition to hard right if the center QRD leaves the line
                 start_hard_right_turn();
                 line = HR;
+                start_tmr();
             }
             break;
         case HL:
             // transition back to soft left turn if the center QRD comes back on
-            if (!CL) {
+            if (!RL) {
                 start_soft_left_turn();
                 line = L;
             } else if (CL  && LL  && RL) {
                 // just go forward if all lines are lost (helps entering the canyon)
-                start_fwd();
-                line = FWD;
+                if (TMR1 < 20) {
+                    start_fwd();
+                    line = FWD;
+                    stop_tmr();
+                }
             }
             break;
         case HR:
             // transition back to soft right turn if the center QRD comes back on
-            if (!CL) {
+            if (!LL) {
                 start_soft_right_turn();
                 line = R;
             } else if (CL  && LL  && RL) {
                 // just go forward if all lines are lost (helps entering the canyon)
-                start_fwd();
+                if (TMR1 < 20) {
+                    start_fwd();
+                    line = FWD;
+                    stop_tmr();
+                }
+            }
+            break;
+    } // end line switch state
+} // end follow_line()
+
+// follow line is a state machine
+void follow_line_lander(){
+    switch (line){
+        // example: !CL is 1 when the middle QRD sees white
+        // CL is 1 when middle QRD sees black
+        case FWD:
+            if (!CL && !LL && RL ){
+                start_soft_left_turn_lander();
+                line = L;
+            } else if (!CL && LL && !RL){ 
+                start_soft_right_turn_lander();
+                line = R;
+            }
+            break;
+        case L:
+            if (!CL  && !RL){
+                start_fwd_lander();
+                line = FWD;
+            } else if (!CL  && !LL  && !RL){
+                start_fwd_lander();
+                line = FWD;
+            } else if (CL  && LL  && RL) {
+                start_fwd_lander();
+                line = FWD;
+            }
+            break;
+        case R:
+            if (!CL && !LL){
+                start_fwd_lander();
+                line = FWD;
+            } else if (!CL  && !LL  && !RL){
+                start_fwd_lander();
+                line = FWD;
+            }  else if (CL  && LL  && RL) {
+                start_fwd_lander();
                 line = FWD;
             }
             break;
@@ -336,7 +406,7 @@ void follow_line(){
 void do_collection() {
     // triggered from check_all_states in LINE state
     turn_off_motors();
-    drive_backwards(150); //drive backwards to line up with the ball collection
+    //drive_backwards(30); //drive backwards to line up with the ball collection
     
     // turn right in place with wait functions so the steppers don't have to ramp up so fast
     wait(200);
@@ -362,23 +432,19 @@ void do_collection() {
     OC3CON1bits.OCM = 0b110;
 
     while (CL); // keep backing up until you hit the line
-
+    //wait(150);// I just changed this wait from 100 to 150 -sam, 1:02, day off
     drive_fwd(120);
     turn_until_line(0);
 
     ball_collected = 1; // set flag to indicate we have collected the ball
 }
 
-//new canyon code 
-//compares left and right values, instead of using thresholds. -sam
-void canyon2(){
-    // this runs in a while until the center QRD senses the line again
-    OC2RS = SPEED_HIGH;
-    OC3RS = SPEED_HIGH;
-    OC2R = OC2RS / 2;
-    OC3R = OC3RS / 2;
-    _LATA0 = 0; //go forward initially
-    _LATA1 = 0;
+//corrects wall
+void canyon3(){
+    int started_correction = 0;
+    
+    // this runs in a while loop until the center QRD senses the line again
+    start_fwd_cyn();
     start_motors(); // make sure both motor pwms are on
     
     while(CL) {
@@ -386,23 +452,51 @@ void canyon2(){
             
            // turn right
             turn_right_90deg_in_place();
+            
+            wait(10);
+            if (WF >= FRONT_THRESHOLD) {
+                // turn the other way if there is a wall in front.
+                turn_left_90deg_in_place();
+                turn_left_90deg_in_place();
+            }
            
            start_motors();
-           _LATA0 = 0; //go forward
-           _LATA1 = 0;
-           OC2RS = SPEED_HIGH;
-            OC3RS = SPEED_HIGH;
+           start_fwd_cyn();
         } else if ((WF >= FRONT_THRESHOLD) && (WR > WL)){
           
             // turn left
-             turn_left_90deg_in_place();
+         turn_left_90deg_in_place();
+                     wait(10);
+            if (WF >= FRONT_THRESHOLD) {
+                // turn the other way if there is a wall in front.
+                turn_right_90deg_in_place();
+                turn_right_90deg_in_place();
+            }
 
-              start_motors();
-             _LATA0 = 0; //go forward
-              _LATA1 = 0;
-              OC2RS = SPEED_HIGH;
-              OC3RS = SPEED_HIGH;
-        } 
+          start_motors();
+          start_fwd_cyn();
+        } else if (WR > 800 && !started_correction) {
+           started_correction = 1;
+           OC2_steps = 0;
+           OC3_steps = 0;
+           OC2RS = SPEED_HIGH+10;
+           OC3RS = SPEED_HIGH-10;
+           OC2R = OC2RS / 2;
+           OC3R = OC3RS / 2;
+        } else if (WL > 800 && !started_correction) {
+           started_correction = 1;
+           OC2_steps = 0;
+           OC3_steps = 0;
+           OC2RS = SPEED_HIGH-10;
+           OC3RS = SPEED_HIGH+10;
+           OC2R = OC2RS / 2;
+           OC3R = OC3RS / 2;
+        }
+        
+        if (started_correction && ((OC2_steps > 100) || (OC3_steps > 100))) {
+            started_correction = 0;
+            start_fwd_cyn();
+        }
     } // end while loop
     drive_fwd(100); //120
     if (WL >= WR) {
@@ -411,6 +505,14 @@ void canyon2(){
         turn_until_line(0); // turn left if the wall is on the left
     }
 } 
+void start_fwd_cyn() {
+    OC2RS = SPEED_HIGH;
+    OC3RS = SPEED_HIGH;
+    OC2R = OC2RS / 2;
+    OC3R = OC3RS / 2;
+    _LATA0 = 0; //go forward
+    _LATA1 = 0;
+}
 
 // functions from ball drop off milestone
 void turn_off_motors() {
@@ -495,6 +597,16 @@ void wait(int ms) {
     T1CONbits.TON = 0;
     timer1_flag = 0;
 }
+void start_tmr() {
+    T1CON = 0x00; //Stops the Timer1 and reset control reg.
+    TMR1 = 0x00; //Clear contents of the timer register
+    T1CONbits.TCKPS = 0b10; //set prescaler
+    PR1 = 0xFFFF; //Load the Period register with the value 0xFFFF
+    T1CONbits.TON = 1; //Start Timer1 with prescaler settings at 1:1 and
+}
+void stop_tmr() {
+    T1CONbits.TON = 0;
+}
 void drive_fwd(int steps) {
     // straight
     OC3_steps = 0;
@@ -534,8 +646,8 @@ void dropoff (){
     // release ball
     OC1R = RELEASE_BALL;
     wait(250);
-    drive_backwards(250);
-    turn_until_line(0);
+    drive_backwards(200);
+    turn_until_line(0); // 0 is left
   } else if (!BLACK_BALL){
     turn_off_motors();
     wait(100);
@@ -545,7 +657,7 @@ void dropoff (){
     // release ball
     OC1R = RELEASE_BALL;
     wait(250);
-    drive_backwards(250);
+    drive_backwards(200);
     turn_until_line(1);
   }
   //ball_collected = 0;// now it has no ball again
@@ -553,9 +665,34 @@ void dropoff (){
 }
 
 void enter_the_lander(){
-    drive_fwd(50);
+    drive_fwd(80);
+    wait(200);
     turn_left_90deg_in_place();
+    wait(100);
+    //optional line-following code
+//    OC2_steps = 0;
+//    _LATA0 = 0;
+//    _LATA1 = 1;
+//    OC2RS = SPEED_MED;
+//    OC3RS = SPEED_MED;
+//    OC2R = OC2RS / 2;
+//    OC3R = OC3RS / 2;
+//    OC2CON1bits.OCM = 0b110;
+//    OC3CON1bits.OCM = 0b110;
+//    while (OC2_steps < 130); // fine tuned for turn a little bit left
+//    turn_until_line(0); // then turn until line left
+//    
+//    OC3_steps = 0;
+//    OC2_steps = 0;
+//    _LATA0 = 0;
+//    _LATA1 = 0;
+//    line = FWD;
+//    start_fwd_lander();
+//    while ((OC3_steps < 1000) && (OC2_steps < 1000)) {
+//        follow_line_lander();
+//    }
     drive_fwd(1000);
+    turn_off_motors();
 }
 
 void laser_task(){
@@ -620,7 +757,7 @@ void laser_task_array(){
         ir_measurements[i] = LASER_SENSOR;
         wait(10);
     }
-    OC1R = findMaxIndex(ir_measurements, num_angles_to_test) + INITIAL_LASER_SERVO_ANGLE - 5; // find the index in the array with maximum brightness and move the servo to it
+    OC1R = findMaxIndex(ir_measurements, num_angles_to_test) + INITIAL_LASER_SERVO_ANGLE +10; // find the index in the array with maximum brightness and move the servo to it
     wait(200);
     _LATA4 = 1;
 }
@@ -644,6 +781,7 @@ int main(void) {
     exit_lander(); // be sure to comment this back in
     task = LINE; // start in line following state after exiting lander MAKE SURE YOU CHANGE THIS BACK TO LINE!!!!!
     //ball_collected = 1; // don't use this, unless you want to skip ball collection. 
+    //ball_dropped_off = 1;
     while(1) {
         switch (task){
             case LINE:
@@ -655,15 +793,18 @@ int main(void) {
                 task = LINE; // after collection is complete, transition to line following again
                 break;
             case CANYON:
-                canyon2();
+                canyon3();
                 task = LINE; // after canyon is complete, transition to line following again
                 break;
             case DROPOFF:
                 dropoff();
                 task = LINE;
                 break;
-            case ENTER_LANDER_AND_LASER:
+            case ENTER_LANDER:
                 enter_the_lander(); //COMMENT THIS BACK IN
+                task = LASER_TASK;
+                break;
+            case LASER_TASK:
                 laser_task_array(); // laser_task or laser_task_array. LAser_task_array is more robust
                 task = STOP;
                 break;
